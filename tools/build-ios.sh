@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+
+unset ZHEADSCALE_PERSONAL_SERVER
+export COPYFILE_DISABLE=1
+root="$(cd "$(dirname "$0")/.." && pwd)"
+module="$root/experiments/tsnet-probe"
+project="$module/ios-stageb"
+work="$(mktemp -d "$module/.ios-build.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+cat > "$work/clang-ios" <<'CLANG'
+#!/bin/bash
+exec "$(xcrun --sdk iphoneos --find clang)" -arch arm64 \
+    -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
+    -miphoneos-version-min=27.2.1 "$@"
+CLANG
+chmod +x "$work/clang-ios"
+mkdir -p "$module/build/ios-arm64" "$project/dist"
+(
+    cd "$module"
+    python3 tools/prepare_dns_engine.py "$work"
+    engines=("$work"/tailscale-*)
+    engine="${engines[0]#"$module"/}"
+    # Go's build info records replacements. Keep them relative to this module.
+    go mod edit -modfile="$work/headtotail.mod" \
+        -replace="tailscale.com=./$engine" -replace="headtotail.dev/stagea=../.."
+    GOOS=ios GOARCH=arm64 CGO_ENABLED=1 CC="$work/clang-ios" \
+        go build -trimpath -modfile="$work/headtotail.mod" -buildmode=c-archive \
+        -o build/ios-arm64/libheadtotail.a .
+)
+xcrun xcodebuild -project "$project/HeadToTail.xcodeproj" -scheme HeadToTail \
+    -configuration Release -destination 'generic/platform=iOS' \
+    -derivedDataPath "$project/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" LD_AD_HOC_CODE_SIGNING_ALLOWED=NO build
+
+app="$project/DerivedData/Build/Products/Release-iphoneos/HeadToTail.app"
+mkdir "$work/Payload"
+ditto "$app" "$work/Payload/HeadToTail.app"
+# Remove local debug paths from the binaries that ship in the unsigned archive.
+xcrun strip -S "$work/Payload/HeadToTail.app/HeadToTail"
+xcrun strip -S "$work/Payload/HeadToTail.app/PlugIns/PacketTunnel.appex/PacketTunnel"
+xcrun strip -S "$work/Payload/HeadToTail.app/PlugIns/ZHeadscaleWidgets.appex/ZHeadscaleWidgets"
+notices="$work/Payload/HeadToTail.app/Notices"
+mkdir -p "$notices"
+cp "$root/LICENSE" "$root"/licenses/*.txt "$notices/"
+output="$project/dist/ZHeadscale-0.17.0-unsigned.ipa"
+(cd "$work" && ditto -c -k --norsrc --keepParent Payload "$work/product.ipa")
+python3 "$root/tools/verify-xcode-ipa.py" "$work/product.ipa"
+mv "$work/product.ipa" "$output"
+(cd "$project/dist" && shasum -a 256 "$(basename "$output")" > "$(basename "$output").sha256")
+printf '%s\n' "$output"

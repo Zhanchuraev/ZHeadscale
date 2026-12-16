@@ -1,0 +1,375 @@
+import Foundation
+
+// The app and the tunnel share the same parser. The wire format stays compatible
+// with existing single-CIDR profiles. Only the tunnel can resolve automatic mode.
+enum H2TWiFiRoutes {
+    static let maximumCount = 64
+
+    private struct Prefix: Equatable {
+        let base: UInt32
+        let bits: Int
+
+        init?(_ text: String) {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 1 || parts.count == 2 else { return nil }
+            let width = parts.count == 2 ? String(parts[1]) : "32"
+            guard let length = Int(width), (1...32).contains(length), String(length) == width else { return nil }
+            let octets = parts[0].split(separator: ".", omittingEmptySubsequences: false)
+            guard octets.count == 4 else { return nil }
+            var address: UInt32 = 0
+            for part in octets {
+                guard let value = UInt8(part), String(value) == String(part) else { return nil }
+                address = (address << 8) | UInt32(value)
+            }
+            bits = length
+            base = address & (UInt32.max << (32 - length))
+        }
+
+        func contains(_ other: Prefix) -> Bool {
+            bits <= other.bits && (other.base & (UInt32.max << (32 - bits))) == base
+        }
+
+        func overlaps(_ other: Prefix) -> Bool { contains(other) || other.contains(self) }
+
+        var text: String {
+            [24, 16, 8, 0].map { String((base >> $0) & 255) }.joined(separator: ".") + "/\(bits)"
+        }
+    }
+
+    private static let tailnet = Prefix("100.64.0.0/10")!
+    private static let privateLAN = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"].compactMap(Prefix.init)
+
+    static func isPrivateLAN(_ text: String) -> Bool {
+        guard let prefix = Prefix(text), prefix.text == text else { return false }
+        return privateLAN.contains { $0.contains(prefix) }
+    }
+
+    private static let nonPublic = ["192.0.0.0/24", "192.0.2.0/24", "192.31.196.0/24",
+        "192.52.193.0/24", "192.88.99.0/24", "192.175.48.0/24", "198.18.0.0/15",
+        "198.51.100.0/24", "203.0.113.0/24"].compactMap(Prefix.init)
+
+    static func isPublicSite(_ text: String) -> Bool {
+        guard let prefix = Prefix(text), prefix.bits >= 24, isLocalPrefix(text), !isPrivateLAN(text) else { return false }
+        return !nonPublic.contains { $0.overlaps(prefix) }
+    }
+    private static let reserved = ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
+                                   "224.0.0.0/4", "240.0.0.0/4"].compactMap(Prefix.init)
+
+    static func isLocalPrefix(_ cidr: String) -> Bool {
+        guard let prefix = Prefix(cidr), prefix.text == cidr, !prefix.overlaps(tailnet) else { return false }
+        return !reserved.contains(where: { $0.overlaps(prefix) })
+    }
+
+    // A received prefix must never override a connected subnet or local JIT.
+    static func incoming(_ prefixes: [String], excluding local: [String], jit: Bool) -> [String] {
+        let blocked = local + (jit ? ["10.7.0.1/32", "10.7.1.1/32"] : [])
+        return Set(prefixes.prefix(256).filter { item in
+            isLocalPrefix(item) && !blocked.contains(where: { overlaps(item, $0) })
+        }).sorted()
+    }
+
+    // A missing snapshot from the engine is not an authoritative empty network.
+    // Always drop routes that conflict with a locally connected interface.
+    static func reconcile(enabled: Bool, confirmed: [String]?, installed: [String],
+                          excluding local: [String], jit: Bool) -> [String] {
+        guard enabled else { return [] }
+        return incoming(confirmed ?? installed, excluding: local, jit: jit)
+    }
+
+    static func overlaps(_ lhs: String, _ rhs: String) -> Bool {
+        guard let a = Prefix(lhs), let b = Prefix(rhs) else { return false }
+        return a.overlaps(b)
+    }
+
+    static func normalized(_ input: String, within localSubnet: String? = nil) -> String? {
+        let local = localSubnet.flatMap { Prefix($0) }
+        guard localSubnet == nil || local != nil else { return nil }
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "" }
+        let values = text.split(separator: ",", omittingEmptySubsequences: false)
+        guard values.count <= maximumCount else { return nil }
+        var prefixes = [Prefix]()
+        for value in values {
+            guard let prefix = Prefix(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  !prefix.overlaps(tailnet), local?.contains(prefix) != false else { return nil }
+            if prefixes.contains(prefix) { continue }
+            guard !prefixes.contains(where: { $0.overlaps(prefix) }) else { return nil }
+            prefixes.append(prefix)
+        }
+        return prefixes.map(\.text).joined(separator: ",")
+    }
+
+    static func advertised(_ input: String, on localSubnet: String) -> String? {
+        let automatic = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return normalized(automatic ? localSubnet : input, within: localSubnet)
+    }
+}
+
+// Captured by the extension, never inferred from a host-supplied address.
+// A wired connection has no SSID. Its opaque binding lasts for one attachment.
+struct H2TLocalNetwork: Codable, Equatable, Identifiable {
+    let kind: String
+    let interface: String
+    let ssid: String
+    let subnet: String
+    let binding: String
+
+    var id: String { "\(kind)|\(interface)|\(subnet)|\(binding)|\(ssid)" }
+    var title: String {
+        kind == "ethernet" ? "Ethernet · \(interface)" : (ssid.isEmpty ? "Wi-Fi · \(interface)" : ssid)
+    }
+    var temporaryWiFi: Bool { kind == "wifi" && ssid.isEmpty && !binding.isEmpty }
+    var canShare: Bool {
+        guard !interface.isEmpty, H2TWiFiRoutes.isLocalPrefix(subnet) else { return false }
+        switch kind {
+        case "wifi": return !ssid.isEmpty || temporaryWiFi
+        case "ethernet": return !binding.isEmpty
+        default: return false
+        }
+    }
+}
+
+// The old "all" setting is explicit. Never treat a missing source as "all".
+struct H2TReceivePolicy: Equatable {
+    var legacyAll = false
+    var lan = false
+    var sourceID = ""
+    var ownerID = ""
+
+    var usesXKeen: Bool { !sourceID.isEmpty && !ownerID.isEmpty && sourceID != ownerID }
+    var enabled: Bool { legacyAll || lan || usesXKeen }
+
+    func routes(confirmed: [String]?, installed: [String], local: [String], jit: Bool) -> [String] {
+        guard enabled else { return [] }
+        if legacyAll {
+            return H2TWiFiRoutes.reconcile(enabled: true, confirmed: confirmed, installed: installed,
+                                            excluding: local, jit: jit)
+        }
+        // Unknown status can retain LANs, never the previous source's sites.
+        return H2TWiFiRoutes.incoming(confirmed ?? installed, excluding: local, jit: jit).filter { cidr in
+            if H2TWiFiRoutes.isPrivateLAN(cidr) { return lan }
+            return usesXKeen && confirmed != nil && H2TWiFiRoutes.isPublicSite(cidr)
+        }
+    }
+}
+
+struct H2TVPNPreferences: Codable, Equatable {
+    static let configurationKey = "zheadscalePreferences"
+    static let messageAction = "applyPreferences"
+
+    struct WiFiGateway: Codable, Equatable {
+        let enabled: Bool
+        let ssid: String
+        let subnet: String
+        let exit: Bool
+        let kind: String?
+        let interface: String?
+        let localSubnet: String?
+        let binding: String?
+        let independentExit: Bool?
+        let exitPausedAt: Date?
+        let acceptRoutes: Bool?
+        let acceptLAN: Bool?
+        let xkeenSources: [String: [String: String]]?
+        let sharePublic: Bool?
+        let publicRoutes: String?
+
+        init(_ value: [String: Any]) {
+            enabled = value["enabled"] as? Bool ?? false
+            ssid = value["ssid"] as? String ?? ""
+            subnet = value["subnet"] as? String ?? ""
+            exit = value["exit"] as? Bool ?? false
+            kind = value["kind"] as? String
+            interface = value["interface"] as? String
+            localSubnet = value["localSubnet"] as? String
+            binding = value["binding"] as? String
+            independentExit = value["independentExit"] as? Bool
+            acceptRoutes = value["acceptRoutes"] as? Bool
+            acceptLAN = value["acceptLAN"] as? Bool
+            xkeenSources = value["xkeenSources"] as? [String: [String: String]]
+            sharePublic = value["sharePublic"] as? Bool
+            publicRoutes = value["publicRoutes"] as? String
+            exitPausedAt = exit ? nil : value["exitPausedAt"] as? Date
+        }
+
+        var stored: [String: Any] {
+            var data: [String: Any] = ["enabled": enabled, "ssid": ssid, "subnet": subnet, "exit": exit]
+            if let kind { data["kind"] = kind }
+            if let interface { data["interface"] = interface }
+            if let localSubnet { data["localSubnet"] = localSubnet }
+            if let binding { data["binding"] = binding }
+            if let independentExit { data["independentExit"] = independentExit }
+            if let acceptRoutes { data["acceptRoutes"] = acceptRoutes }
+            if let acceptLAN { data["acceptLAN"] = acceptLAN }
+            if let xkeenSources { data["xkeenSources"] = xkeenSources }
+            if let sharePublic { data["sharePublic"] = sharePublic }
+            if let publicRoutes { data["publicRoutes"] = publicRoutes }
+            if let exitPausedAt { data["exitPausedAt"] = exitPausedAt }
+            return data
+        }
+
+        func receivePolicy(scope: String?) -> H2TReceivePolicy {
+            let source = scope.flatMap { xkeenSources?[$0] }
+            if acceptRoutes == true && acceptLAN == nil && xkeenSources == nil {
+                return H2TReceivePolicy(legacyAll: true)
+            }
+            return H2TReceivePolicy(lan: acceptLAN == true, sourceID: source?["source"] ?? "",
+                                    ownerID: source?["owner"] ?? "")
+        }
+
+        // Changing a selected address or the receive flag must not pause a
+        // LAN share or a separately advertised exit, even during DNS refresh.
+        func sameLocalAndExit(as other: Self) -> Bool {
+            enabled == other.enabled && ssid == other.ssid && subnet == other.subnet &&
+            exit == other.exit && kind == other.kind && interface == other.interface &&
+            localSubnet == other.localSubnet && binding == other.binding &&
+            independentExit == other.independentExit && exitPausedAt == other.exitPausedAt
+        }
+
+        func selectedNetwork(in available: [H2TLocalNetwork]) -> H2TLocalNetwork? {
+            guard enabled else { return nil }
+            let matches = available.filter { network in
+                guard network.canShare else { return false }
+                if let kind {
+                    guard kind == network.kind, interface == network.interface,
+                          localSubnet == network.subnet else { return false }
+                    if kind == "ethernet" { return binding == network.binding }
+                    if network.temporaryWiFi { return ssid.isEmpty && binding == network.binding }
+                } else if interface != nil || localSubnet != nil || binding != nil {
+                    return false
+                }
+                // Old profiles were limited to the configured Wi-Fi name.
+                return !ssid.isEmpty && network.kind == "wifi" && network.ssid == ssid
+            }
+            guard matches.count == 1, let chosen = matches.first else { return nil }
+            // A normal forwarding socket cannot safely disambiguate overlapping adapters.
+            guard !available.contains(where: {
+                $0.interface != chosen.interface && H2TWiFiRoutes.overlaps($0.subnet, chosen.subnet)
+            }) else { return nil }
+            return chosen
+        }
+
+        func providesExit(sharingLAN: Bool) -> Bool {
+            // In 0.7.0 disabling Wi-Fi sharing retained a dormant exit flag.
+            // Only an explicit independent setting may activate it without that LAN.
+            exit && (independentExit == true || (enabled && sharingLAN))
+        }
+    }
+
+    let profiles: H2TProfileDocument
+    let wifiGateway: WiFiGateway?
+    let localJITEnabled: Bool
+
+    init(from defaults: UserDefaults) throws {
+        profiles = try H2TProfileDocument.load(from: defaults)
+        wifiGateway = defaults.dictionary(forKey: "wifiGatewaySettings").map(WiFiGateway.init)
+        localJITEnabled = defaults.bool(forKey: "localJITEnabled")
+    }
+
+    func encode() throws -> Data {
+        try PropertyListEncoder().encode(self)
+    }
+
+    func install(in defaults: UserDefaults) throws {
+        // Keep the host's revision so the applied-route status can be matched to the edit.
+        // The extension owns override expiration and keeps that record across restarts.
+        try profiles.validate()
+        defaults.set(try JSONEncoder().encode(profiles), forKey: H2TProfileDocument.key)
+        defaults.set(wifiGateway?.stored, forKey: "wifiGatewaySettings")
+        defaults.set(localJITEnabled, forKey: "localJITEnabled")
+    }
+}
+
+enum H2TGatewayPhase: String, Codable {
+    case disabled, waiting, applying, advertising, exit, invalid, failed
+}
+
+struct H2TVPNRuntime: Codable {
+    static let messageAction = "tunnelRuntime"
+
+    let server: String
+    let phase: String
+    let error: String
+    let ip: String
+    let exitPausedAt: Date?
+    let registrationURL: String
+    let networkSSID: String
+    let localWiFiSubnet: String?
+    let localNetworks: [H2TLocalNetwork]?
+    let advertisedSubnet: String?
+    let gatewayStatus: String
+    let gatewayPhase: H2TGatewayPhase?
+    let gatewaySettled: Bool?
+    let exitStartedAt: Date?
+    let profileName: String
+    let profileReason: String
+    let profileStatus: String
+    let profileNetwork: String
+    let requestedRevision: String?
+    let appliedRevision: String
+    let expiredOverrideID: String?
+    let profileExitUnavailable: Bool
+    let exitID: String
+    let fullTunnel: Bool
+    let localJITActive: Bool
+    let received: Int64
+    let sent: Int64
+    let recoveryEpoch: String
+    let recoveryStatus: String
+    let recoveryLastCheck: String
+    let recoveryEvents: [String]
+    let recoveryCheckedAt: Date?
+    let recoveryNextCheck: Date?
+    let recoveryLastSuccess: Date?
+    let recoveryExitUnavailable: Bool
+
+    init(from defaults: UserDefaults, server: String, registrationURL: String,
+         localWiFiSubnet: String? = nil, localNetworks: [H2TLocalNetwork] = [], gatewaySettled: Bool? = nil,
+         traffic: (received: Int64, sent: Int64)? = nil) {
+        self.gatewaySettled = gatewaySettled
+        self.server = server
+        self.registrationURL = registrationURL
+        self.localWiFiSubnet = localWiFiSubnet
+        self.localNetworks = localNetworks
+        advertisedSubnet = defaults.string(forKey: "advertisedSubnet") ?? ""
+        phase = defaults.string(forKey: "tunnelState") ?? ""
+        exitPausedAt = defaults.dictionary(forKey: "wifiGatewaySettings")?["exitPausedAt"] as? Date
+        error = defaults.string(forKey: "tunnelError") ?? ""
+        ip = defaults.string(forKey: "tunnelIP") ?? ""
+        networkSSID = defaults.string(forKey: "networkSSID") ?? ""
+        gatewayStatus = defaults.string(forKey: "wifiGatewayStatus") ?? "Выключено"
+        exitStartedAt = defaults.object(forKey: "exitStartedAt") as? Date
+        gatewayPhase = defaults.string(forKey: "wifiGatewayPhase").flatMap(H2TGatewayPhase.init(rawValue:))
+        profileName = defaults.string(forKey: "profileAppliedName") ?? ""
+        profileReason = defaults.string(forKey: "profileAppliedReason") ?? ""
+        profileStatus = defaults.string(forKey: "profileStatus") ?? ""
+        profileNetwork = defaults.string(forKey: "profileNetworkKey") ?? ""
+        requestedRevision = defaults.string(forKey: "profileRequestedRevision")
+        appliedRevision = defaults.string(forKey: "profileAppliedRevision") ?? ""
+        expiredOverrideID = defaults.string(forKey: H2TProfileDocument.expiredOverrideKey)
+        profileExitUnavailable = defaults.bool(forKey: "profileExitUnavailable")
+        exitID = defaults.string(forKey: "activeExitNodeID") ?? ""
+        fullTunnel = defaults.bool(forKey: "fullTunnel")
+        localJITActive = defaults.bool(forKey: "localJITActive")
+        received = traffic?.received ?? 0
+        sent = traffic?.sent ?? 0
+        recoveryEpoch = defaults.string(forKey: "recoveryEpoch") ?? ""
+        recoveryStatus = defaults.string(forKey: "recoveryStatus") ?? ""
+        recoveryLastCheck = defaults.string(forKey: "recoveryLastCheck") ?? ""
+        recoveryEvents = defaults.stringArray(forKey: "recoveryEvents") ?? []
+        recoveryCheckedAt = defaults.object(forKey: "recoveryCheckedAt") as? Date
+        recoveryNextCheck = defaults.object(forKey: "recoveryNextCheck") as? Date
+        recoveryLastSuccess = defaults.object(forKey: "recoveryLastSuccess") as? Date
+        recoveryExitUnavailable = defaults.bool(forKey: "recoveryExitUnavailable")
+    }
+}
+
+// A manual refresh must not be completed by a periodic poll on the old manager.
+struct H2TRetryProgress {
+    var loadedProfile = false
+    var receivedRuntime = false
+    var receivedDevices = false
+    var mayFetchRuntime: Bool { loadedProfile && !receivedRuntime }
+    var mayFetchDevices: Bool { loadedProfile && !receivedDevices }
+    var finished: Bool { loadedProfile && receivedRuntime && receivedDevices }
+}

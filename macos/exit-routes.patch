@@ -1,0 +1,89 @@
+--- a/wgengine/router/osrouter/router_userspace_bsd.go
++++ b/wgengine/router/osrouter/router_userspace_bsd.go
+@@ -100,6 +100,31 @@
+ 	return "inet"
+ }
+ 
++// On macOS, adding a second unscoped default route can fail, and deleting
++// a default by destination can remove the physical gateway (Tailscale #21395).
++// More-specific prefixes cover public addresses while leaving the default
++// gateway available to sockets scoped to the physical interface.
++func macOSRoutePrefixes(p netip.Prefix) []netip.Prefix {
++	if p.Bits() != 0 {
++		return []netip.Prefix{p}
++	}
++	// Even an all-zero /1 can shadow the system default lookup for a
++	// socket bound to the physical interface. Keep the reserved low
++	// ranges outside the tunnel so every installed prefix starts nonzero.
++	reserved := netip.MustParsePrefix("::/8")
++	if p.Addr().Is4() {
++		reserved = netip.MustParsePrefix("0.0.0.0/8")
++	}
++	var routes netipx.IPSetBuilder
++	routes.AddPrefix(p)
++	routes.RemovePrefix(reserved)
++	set, err := routes.IPSet()
++	if err != nil {
++		panic(err) // both prefixes are statically valid
++	}
++	return set.Prefixes()
++}
++
+ func (r *userspaceBSDRouter) Set(cfg *router.Config) (reterr error) {
+ 	if cfg == nil {
+ 		cfg = &shutdownConfig
+@@ -152,7 +177,13 @@
+ 			// implicitly. We mustn't try to add/delete it ourselves.
+ 			continue
+ 		}
+-		newRoutes[route] = true
++		if runtime.GOOS == "darwin" {
++			for _, prefix := range macOSRoutePrefixes(route) {
++				newRoutes[prefix] = true
++			}
++		} else {
++			newRoutes[route] = true
++		}
+ 	}
+ 	// Delete any preexisting routes.
+ 	for route := range r.routes {
+@@ -171,12 +202,14 @@
+ 			if err != nil {
+ 				r.logf("route del failed: %v: %v\n%s", routedel, err, out)
+ 				setErr(err)
++			} else if runtime.GOOS == "darwin" {
++				delete(r.routes, route)
+ 			}
+ 		}
+ 	}
+ 	// Add the routes.
+ 	for route := range newRoutes {
+-		if resetRoutes || !r.routes[route] {
++		if !r.routes[route] || (runtime.GOOS != "darwin" && resetRoutes) {
+ 			net := netipx.PrefixIPNet(route)
+ 			nip := net.IP.Mask(net.Mask)
+ 			nstr := fmt.Sprintf("%v/%d", nip, route.Bits())
+@@ -187,6 +220,11 @@
+ 			if err != nil {
+ 				r.logf("addr add failed: %v: %v\n%s", routeadd, err, out)
+ 				setErr(err)
++			} else if runtime.GOOS == "darwin" {
++				if r.routes == nil {
++					r.routes = make(map[netip.Prefix]bool)
++				}
++				r.routes[route] = true
+ 			}
+ 		}
+ 	}
+@@ -195,7 +233,10 @@
+ 	if reterr == nil {
+ 		r.local = append([]netip.Prefix{}, cfg.LocalAddrs...)
+ 	}
+-	r.routes = newRoutes
++	// On macOS, never attempt to delete routes we failed to add.
++	if runtime.GOOS != "darwin" {
++		r.routes = newRoutes
++	}
+ 
+ 	return reterr
+ }

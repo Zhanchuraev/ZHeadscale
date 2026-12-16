@@ -1,0 +1,84 @@
+name: ZHeadscale iOS
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'releases/v0.17.0.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zheadscale-0.17.0
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: experiments/tsnet-probe/go.mod
+          cache-dependency-path: experiments/tsnet-probe/go.sum
+      - name: Check Xcode and dependencies
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          go version
+          cd experiments/tsnet-probe
+          go mod download
+          go mod verify
+      - name: Run Go and Swift tests
+        run: bash experiments/tsnet-probe/ios-stageb/Tests/run-tests.sh
+      - name: Build and verify unsigned iPhone and iPad package
+        run: bash tools/build-ios.sh
+      - name: Prepare release files
+        run: |
+          src=experiments/tsnet-probe/ios-stageb
+          mkdir -p release/signing
+          cp "$src"/dist/ZHeadscale-0.17.0-unsigned.ipa* release/
+          cp "$src"/Host/HeadToTail.entitlements "$src"/PacketTunnel/PacketTunnel.entitlements "$src"/Widgets/ZHeadscaleWidgets.entitlements release/signing/
+          cp docs/iphone-signing.ru.md release/signing/
+          cp releases/v0.17.0.md release/notes.md
+          cd release
+          zip -q -r ZHeadscale-0.17.0-signing.zip signing
+          shasum -a 256 ZHeadscale-0.17.0-signing.zip > ZHeadscale-0.17.0-signing.zip.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: zheadscale-unsigned
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            release/*.ipa
+            release/*.sha256
+            release/*.zip
+            release/notes.md
+
+  publish:
+    needs: build
+    if: github.repository == 'Zhanchuraev/ZHeadscale' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: zheadscale-unsigned
+      - name: Publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ipa=ZHeadscale-0.17.0-unsigned.ipa
+          signing=ZHeadscale-0.17.0-signing.zip
+          sha256sum --check "$ipa.sha256" "$signing.sha256"
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create v0.17.0 --target "$GITHUB_SHA" --title "ZHeadscale 0.17.0 · iOS и iPadOS" \
+            --notes-file notes.md "$ipa" "$ipa.sha256" "$signing" "$signing.sha256"

@@ -1,0 +1,307 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+        D14C00000000000000000001 = {isa = PBXBuildFile; fileRef = D14C00000000000000000003; };
+        D14C00000000000000000002 = {isa = PBXBuildFile; fileRef = D14C00000000000000000003; };
+        D24A0000000000000000000C = {isa = PBXBuildFile; fileRef = D24A0000000000000000000D; };
+        D13E00000000000000000001 = {isa = PBXBuildFile; fileRef = D13E00000000000000000002; };
+        D90F00000000000000000001 = {isa = PBXBuildFile; fileRef = D90F00000000000000000002; };
+        D24A00000000000000000001 = {isa = PBXBuildFile; fileRef = D24A00000000000000000004; };
+        D24A00000000000000000002 = {isa = PBXBuildFile; fileRef = D24A00000000000000000004; };
+        D24A00000000000000000003 = {isa = PBXBuildFile; fileRef = D24A00000000000000000005; };
+        D24A00000000000000000006 = {isa = PBXBuildFile; fileRef = D24A00000000000000000008; };
+        D24A00000000000000000007 = {isa = PBXBuildFile; fileRef = D24A00000000000000000008; };
+        D24A00000000000000000009 = {isa = PBXBuildFile; fileRef = D24A0000000000000000000B; };
+        D24A0000000000000000000A = {isa = PBXBuildFile; fileRef = D24A0000000000000000000B; };
+		BC1178D3109249C08604C200 /* IPhoneExtras.swift in Sources */ = { isa = PBXBuildFile; fileRef = BC1178D3109249C08604C201 /* IPhoneExtras.swift */; };
+        F17E00000000000000000001 = {isa = PBXBuildFile; fileRef = A23232323232323232323232; };
+        F17E00000000000000000002 = {isa = PBXBuildFile; fileRef = F17E00000000000000000003; };
+        D10000000000000000000001 /* RecoveryPolicy.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000002 /* RecoveryPolicy.swift */; };
+		97773C49C7E74C1BAA0D84C4 /* AdminViews.swift in Sources */ = { isa = PBXBuildFile; fileRef = 32F31DE6FA54481A8FDD6B11 /* AdminViews.swift */; };
+		E42137A4C8494238B9C76553 /* AdminStore.swift in Sources */ = { isa = PBXBuildFile; fileRef = D8E69AE4194F4807969926B5 /* AdminStore.swift */; };
+		C046A4B36D94444FB4F4C47F /* AdminCredentials.swift in Sources */ = { isa = PBXBuildFile; fileRef = 61B897D693F8436AA6D63B1C /* AdminCredentials.swift */; };
+		7BB1863E68594FE697C90BA9 /* HeadscaleAdminAPI.swift in Sources */ = { isa = PBXBuildFile; fileRef = FC25FDD6B20541C294A3EA82 /* HeadscaleAdminAPI.swift */; };
+		A56565656565656565656565 /* ConnectivityProbe.swift in Sources */ = { isa = PBXBuildFile; fileRef = A67676767676767676767676 /* ConnectivityProbe.swift */; };
+		A34343434343434343434343 /* TunnelNetworkSettings.swift in Sources */ = { isa = PBXBuildFile; fileRef = A45454545454545454545454 /* TunnelNetworkSettings.swift */; };
+		A12121212121212121212121 /* ExitNodePolicy.swift in Sources */ = { isa = PBXBuildFile; fileRef = A23232323232323232323232 /* ExitNodePolicy.swift */; };
+		CC220022CC220022CC220022 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = CC110011CC110011CC110011 /* Assets.xcassets */; };
+		B97B64EF424C96AE8FC3B42C /* HeadToTailApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = 1B8C64EB6AF6B43A76C8661B /* HeadToTailApp.swift */; };
+		7707ACCD96D7C13162CE54D3 /* PacketTunnelProvider.swift in Sources */ = { isa = PBXBuildFile; fileRef = 5193B937495FA05C34505DE3 /* PacketTunnelProvider.swift */; };
+		827FB47AAE214B7292778D42 /* libheadtotail.a in Frameworks */ = { isa = PBXBuildFile; fileRef = FF26EDE8A6EFA143A5FC5111 /* libheadtotail.a */; };
+		B45D3430981A1D9E5C7C4890 /* PacketTunnel.appex in Embed App Extensions */ = { isa = PBXBuildFile; fileRef = 7373AE56B4FAA3E2F9F51511 /* PacketTunnel.appex */; settings = { ATTRIBUTES = ( RemoveHeadersOnCopy, ); }; };
+		D11C00DE000000000000000A /* ZHSWidgetState.swift in Sources */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000014 /* ZHSWidgetState.swift */; };
+		D11C00DE000000000000000B /* ZHSWidgetState.swift in Sources */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000014 /* ZHSWidgetState.swift */; };
+		D11C00DE000000000000000C /* ZHSWidgetState.swift in Sources */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000014 /* ZHSWidgetState.swift */; };
+		D11C00DE000000000000000D /* ZHSActivityController.swift in Sources */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000015 /* ZHSActivityController.swift */; };
+		D11C00DE000000000000000E /* ZHeadscaleWidgets.swift in Sources */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000016 /* ZHeadscaleWidgets.swift */; };
+		D11C00DE000000000000000F /* ZHeadscaleWidgets.appex in Embed App Extensions */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000018 /* ZHeadscaleWidgets.appex */; settings = { ATTRIBUTES = ( RemoveHeadersOnCopy, ); }; };
+		D11C00DE0000000000000010 /* SwiftUI.framework in Frameworks */ = { isa = PBXBuildFile; fileRef = D11C00DE0000000000000019 /* SwiftUI.framework */; };
+		D11C00DE0000000000000011 /* WidgetKit.framework in Frameworks */ = { isa = PBXBuildFile; fileRef = D11C00DE000000000000001A /* WidgetKit.framework */; };
+		D11C00DE0000000000000012 /* ActivityKit.framework in Frameworks */ = { isa = PBXBuildFile; fileRef = D11C00DE000000000000001B /* ActivityKit.framework */; settings = { ATTRIBUTES = ( Weak, ); }; };
+		D11C00DE0000000000000013 /* ActivityKit.framework in Frameworks */ = { isa = PBXBuildFile; fileRef = D11C00DE000000000000001B /* ActivityKit.framework */; settings = { ATTRIBUTES = ( Weak, ); }; };
+/* End PBXBuildFile section */
+
+
+/* Begin PBXContainerItemProxy section */
+		8474BC0C7423B51CE92386B8 /* PBXContainerItemProxy */ = { isa = PBXContainerItemProxy; containerPortal = B54FFA1809DC660E6E7D616C /* Project object */; proxyType = 1; remoteGlobalIDString = AE2E510E4CC6379708E87A1C; remoteInfo = "PacketTunnel"; };
+		D11C00DE000000000000001E /* PBXContainerItemProxy */ = { isa = PBXContainerItemProxy; containerPortal = B54FFA1809DC660E6E7D616C /* Project object */; proxyType = 1; remoteGlobalIDString = D11C00DE000000000000001F; remoteInfo = "ZHeadscaleWidgets"; };
+/* End PBXContainerItemProxy section */
+
+
+/* Begin PBXCopyFilesBuildPhase section */
+		9C65147B87C37A8BDAC05C53 /* Embed App Extensions */ = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = ( D11C00DE000000000000000F /* ZHeadscaleWidgets.appex in Embed App Extensions */, B45D3430981A1D9E5C7C4890 /* PacketTunnel.appex in Embed App Extensions */, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+
+/* Begin PBXFileReference section */
+        D14C00000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZHSControls.swift; sourceTree = "<group>"; };
+        D24A00000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadscaleServer.swift; sourceTree = "<group>"; };
+        D24A00000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNConfiguration.swift; sourceTree = "<group>"; };
+        D24A0000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNStartup.swift; sourceTree = "<group>"; };
+        D24A0000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientView.swift; sourceTree = "<group>"; };
+        D13E00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectory.swift; sourceTree = "<group>"; };
+        D90F00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaildropView.swift; sourceTree = "<group>"; };
+        D24A00000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSetupView.swift; sourceTree = "<group>"; };
+		BC1178D3109249C08604C201 /* IPhoneExtras.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPhoneExtras.swift; sourceTree = "<group>"; };
+        F17E00000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkProfilesView.swift; sourceTree = "<group>"; };
+        D10000000000000000000002 /* RecoveryPolicy.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryPolicy.swift; sourceTree = "<group>"; };
+		32F31DE6FA54481A8FDD6B11 /* AdminViews.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminViews.swift; sourceTree = "<group>"; };
+		D8E69AE4194F4807969926B5 /* AdminStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminStore.swift; sourceTree = "<group>"; };
+		61B897D693F8436AA6D63B1C /* AdminCredentials.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminCredentials.swift; sourceTree = "<group>"; };
+		FC25FDD6B20541C294A3EA82 /* HeadscaleAdminAPI.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadscaleAdminAPI.swift; sourceTree = "<group>"; };
+		A67676767676767676767676 /* ConnectivityProbe.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectivityProbe.swift; sourceTree = "<group>"; };
+		A45454545454545454545454 /* TunnelNetworkSettings.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelNetworkSettings.swift; sourceTree = "<group>"; };
+		A23232323232323232323232 /* ExitNodePolicy.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExitNodePolicy.swift; sourceTree = "<group>"; };
+		1B8C64EB6AF6B43A76C8661B /* HeadToTailApp.swift */ = { lastKnownFileType = "sourcecode.swift"; path = "HeadToTailApp.swift"; sourceTree = "<group>"; isa = PBXFileReference; };
+		5193B937495FA05C34505DE3 /* PacketTunnelProvider.swift */ = { lastKnownFileType = "sourcecode.swift"; path = "PacketTunnelProvider.swift"; sourceTree = "<group>"; isa = PBXFileReference; };
+		1A78A0C787A7B52DAD6481D6 /* GoBridge.h */ = { lastKnownFileType = "sourcecode.c.h"; path = "GoBridge.h"; sourceTree = "<group>"; isa = PBXFileReference; };
+		7AFE405C16B7A76FDF4AC405 /* Host Info.plist */ = { lastKnownFileType = "text.plist.xml"; path = "Info.plist"; sourceTree = "<group>"; isa = PBXFileReference; };
+		6107F72F4D52C1A110F457F2 /* Host entitlements */ = { lastKnownFileType = "text.plist.entitlements"; path = "HeadToTail.entitlements"; sourceTree = "<group>"; isa = PBXFileReference; };
+		70DED5111C62076D2413EE81 /* Tunnel Info.plist */ = { lastKnownFileType = "text.plist.xml"; path = "Info.plist"; sourceTree = "<group>"; isa = PBXFileReference; };
+		00024C75E2CFB428BD3882BA /* Tunnel entitlements */ = { lastKnownFileType = "text.plist.entitlements"; path = "PacketTunnel.entitlements"; sourceTree = "<group>"; isa = PBXFileReference; };
+		CC110011CC110011CC110011 /* Assets.xcassets */ = { lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; isa = PBXFileReference; };
+		FF26EDE8A6EFA143A5FC5111 /* libheadtotail.a */ = { lastKnownFileType = "archive.ar"; name = "libheadtotail.a"; path = "../build/ios-arm64/libheadtotail.a"; sourceTree = "SOURCE_ROOT"; isa = PBXFileReference; };
+		83AF78F8D2C45A4766C04059 /* HeadToTail.app */ = { explicitFileType = "wrapper.application"; includeInIndex = 0; path = "HeadToTail.app"; sourceTree = "BUILT_PRODUCTS_DIR"; isa = PBXFileReference; };
+		7373AE56B4FAA3E2F9F51511 /* PacketTunnel.appex */ = { explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "PacketTunnel.appex"; sourceTree = "BUILT_PRODUCTS_DIR"; isa = PBXFileReference; };
+		D11C00DE0000000000000014 /* ZHSWidgetState.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZHSWidgetState.swift; sourceTree = "<group>"; };
+		D11C00DE0000000000000015 /* ZHSActivityController.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZHSActivityController.swift; sourceTree = "<group>"; };
+		D11C00DE0000000000000016 /* ZHeadscaleWidgets.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZHeadscaleWidgets.swift; sourceTree = "<group>"; };
+		D11C00DE0000000000000017 /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D11C00DE0000000000000018 /* ZHeadscaleWidgets.appex */ = { isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ZHeadscaleWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		D11C00DE0000000000000019 /* SwiftUI.framework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		D11C00DE000000000000001A /* WidgetKit.framework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		D11C00DE000000000000001B /* ActivityKit.framework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+
+/* Begin PBXFrameworksBuildPhase section */
+		42A7C7E6A2A8876519C9594C /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE0000000000000013 /* ActivityKit.framework in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+		7C935192DB82AA16747F63DC /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( 827FB47AAE214B7292778D42 /* libheadtotail.a in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+		D11C00DE0000000000000020 /* Frameworks */ = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE0000000000000010 /* SwiftUI.framework in Frameworks */, D11C00DE0000000000000011 /* WidgetKit.framework in Frameworks */, D11C00DE0000000000000012 /* ActivityKit.framework in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+
+/* Begin PBXGroup section */
+		2B72EE4931F2D3F87575B590 /* Main group */ = { isa = PBXGroup; children = ( D11C00DE0000000000000021 /* Shared */, D11C00DE0000000000000022 /* Widgets */, D11C00DE0000000000000023 /* Frameworks */, 20670D0236A10C457D64BB78 /* Host */, 461A4B32786F885D448EEB3F /* PacketTunnel */, FF26EDE8A6EFA143A5FC5111 /* libheadtotail.a */, 0C0B6ED474172EB7F407C358 /* Products */, ); sourceTree = "<group>"; };
+		20670D0236A10C457D64BB78 /* Host */ = { isa = PBXGroup; children = ( D11C00DE0000000000000015 /* ZHSActivityController.swift */, D24A0000000000000000000D, D13E00000000000000000002, D90F00000000000000000002, D24A00000000000000000005, F17E00000000000000000003, 32F31DE6FA54481A8FDD6B11 /* AdminViews.swift */, BC1178D3109249C08604C201 /* IPhoneExtras.swift */, D8E69AE4194F4807969926B5 /* AdminStore.swift */, 61B897D693F8436AA6D63B1C /* AdminCredentials.swift */, FC25FDD6B20541C294A3EA82 /* HeadscaleAdminAPI.swift */, A67676767676767676767676 /* ConnectivityProbe.swift */, 1B8C64EB6AF6B43A76C8661B /* HeadToTailApp.swift */, CC110011CC110011CC110011 /* Assets.xcassets */, 7AFE405C16B7A76FDF4AC405 /* Info.plist */, 6107F72F4D52C1A110F457F2 /* HeadToTail.entitlements */, ); path = "Host"; sourceTree = "<group>"; };
+		461A4B32786F885D448EEB3F /* PacketTunnel */ = { isa = PBXGroup; children = ( D24A00000000000000000004, D24A00000000000000000008, D24A0000000000000000000B, D10000000000000000000002 /* RecoveryPolicy.swift */, A45454545454545454545454 /* TunnelNetworkSettings.swift */, A23232323232323232323232 /* ExitNodePolicy.swift */, 5193B937495FA05C34505DE3 /* PacketTunnelProvider.swift */, 1A78A0C787A7B52DAD6481D6 /* GoBridge.h */, 70DED5111C62076D2413EE81 /* Info.plist */, 00024C75E2CFB428BD3882BA /* PacketTunnel.entitlements */, ); path = "PacketTunnel"; sourceTree = "<group>"; };
+		0C0B6ED474172EB7F407C358 /* Products */ = { isa = PBXGroup; children = ( D11C00DE0000000000000018 /* ZHeadscaleWidgets.appex */, 83AF78F8D2C45A4766C04059 /* HeadToTail.app */, 7373AE56B4FAA3E2F9F51511 /* PacketTunnel.appex */, ); name = "Products"; sourceTree = "<group>"; };
+		D11C00DE0000000000000021 /* Shared */ = { isa = PBXGroup; children = ( D11C00DE0000000000000014 /* ZHSWidgetState.swift */, D14C00000000000000000003, ); path = Shared; sourceTree = "<group>"; };
+		D11C00DE0000000000000022 /* Widgets */ = { isa = PBXGroup; children = ( D11C00DE0000000000000016 /* ZHeadscaleWidgets.swift */, D11C00DE0000000000000017 /* Info.plist */, ); path = Widgets; sourceTree = "<group>"; };
+		D11C00DE0000000000000023 /* Frameworks */ = { isa = PBXGroup; children = ( D11C00DE0000000000000019 /* SwiftUI.framework */, D11C00DE000000000000001A /* WidgetKit.framework */, D11C00DE000000000000001B /* ActivityKit.framework */, ); name = Frameworks; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+
+/* Begin PBXNativeTarget section */
+		854E8893E79CDF8C7D723CD2 /* HeadToTail */ = { isa = PBXNativeTarget; buildConfigurationList = F88F060CC2DBC9A2FFA04812 /* Build configuration list for PBXNativeTarget "HeadToTail" */; buildPhases = ( DA58C7B47ABB77871CAD6CFF /* Sources */, 42A7C7E6A2A8876519C9594C /* Frameworks */, DE0F05377F95043D58885CD2 /* Resources */, 9C65147B87C37A8BDAC05C53 /* Embed App Extensions */, ); buildRules = (); dependencies = ( D11C00DE0000000000000024 /* PBXTargetDependency */, 8EC81459E2FE5B7206D97B26 /* PBXTargetDependency */, ); name = "HeadToTail"; productName = "HeadToTail"; productReference = 83AF78F8D2C45A4766C04059 /* HeadToTail.app */; productType = "com.apple.product-type.application"; };
+		AE2E510E4CC6379708E87A1C /* PacketTunnel */ = { isa = PBXNativeTarget; buildConfigurationList = BA8648779ABEF8138DCD93AD /* Build configuration list for PBXNativeTarget "PacketTunnel" */; buildPhases = ( 6D0D20F21994442639EEEB73 /* Sources */, 7C935192DB82AA16747F63DC /* Frameworks */, 1E2C3526E2481D004048979D /* Resources */, ); buildRules = (); dependencies = (); name = "PacketTunnel"; productName = "PacketTunnel"; productReference = 7373AE56B4FAA3E2F9F51511 /* PacketTunnel.appex */; productType = "com.apple.product-type.app-extension"; };
+		D11C00DE000000000000001F /* ZHeadscaleWidgets */ = { isa = PBXNativeTarget; buildConfigurationList = D11C00DE0000000000000025 /* Build configuration list for PBXNativeTarget "ZHeadscaleWidgets" */; buildPhases = ( D11C00DE0000000000000026 /* Sources */, D11C00DE0000000000000020 /* Frameworks */, D11C00DE0000000000000027 /* Resources */, ); buildRules = (); dependencies = (); name = ZHeadscaleWidgets; productName = ZHeadscaleWidgets; productReference = D11C00DE0000000000000018 /* ZHeadscaleWidgets.appex */; productType = "com.apple.product-type.app-extension"; };
+/* End PBXNativeTarget section */
+
+
+/* Begin PBXProject section */
+		B54FFA1809DC660E6E7D616C /* Project object */ = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 1600; TargetAttributes = { D11C00DE000000000000001F = { CreatedOnToolsVersion = "16.0"; }; 854E8893E79CDF8C7D723CD2 = { CreatedOnToolsVersion = "16.0"; }; AE2E510E4CC6379708E87A1C = { CreatedOnToolsVersion = "16.0"; }; }; }; buildConfigurationList = F9598A13CA012492B0A44064 /* Build configuration list for PBXProject "HeadToTail" */; compatibilityVersion = "Xcode 14.0"; developmentRegion = "en"; hasScannedForEncodings = 0; knownRegions = ( en, Base, ); mainGroup = 2B72EE4931F2D3F87575B590 /* Main group */; productRefGroup = 0C0B6ED474172EB7F407C358 /* Products */; projectDirPath = ""; projectRoot = ""; targets = ( 854E8893E79CDF8C7D723CD2 /* HeadToTail */, AE2E510E4CC6379708E87A1C /* PacketTunnel */, D11C00DE000000000000001F /* ZHeadscaleWidgets */, ); };
+/* End PBXProject section */
+
+
+/* Begin PBXResourcesBuildPhase section */
+		DE0F05377F95043D58885CD2 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( CC220022CC220022CC220022 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		1E2C3526E2481D004048979D /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		D11C00DE0000000000000027 /* Resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+
+/* Begin PBXSourcesBuildPhase section */
+		DA58C7B47ABB77871CAD6CFF /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000A /* ZHSWidgetState.swift in Sources */, D14C00000000000000000001, D11C00DE000000000000000D /* ZHSActivityController.swift in Sources */, D24A0000000000000000000C, D13E00000000000000000001, D90F00000000000000000001, D24A00000000000000000001, D24A00000000000000000003, D24A00000000000000000006, D24A00000000000000000009, F17E00000000000000000001, F17E00000000000000000002, C046A4B36D94444FB4F4C47F /* AdminCredentials.swift in Sources */, E42137A4C8494238B9C76553 /* AdminStore.swift in Sources */, 97773C49C7E74C1BAA0D84C4 /* AdminViews.swift in Sources */, BC1178D3109249C08604C200 /* IPhoneExtras.swift in Sources */, 7BB1863E68594FE697C90BA9 /* HeadscaleAdminAPI.swift in Sources */, A56565656565656565656565 /* ConnectivityProbe.swift in Sources */, B97B64EF424C96AE8FC3B42C /* HeadToTailApp.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		6D0D20F21994442639EEEB73 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000B /* ZHSWidgetState.swift in Sources */, D24A00000000000000000002, D24A00000000000000000007, D24A0000000000000000000A, D10000000000000000000001 /* RecoveryPolicy.swift in Sources */, A34343434343434343434343 /* TunnelNetworkSettings.swift in Sources */, A12121212121212121212121 /* ExitNodePolicy.swift in Sources */, 7707ACCD96D7C13162CE54D3 /* PacketTunnelProvider.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		D11C00DE0000000000000026 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000E /* ZHeadscaleWidgets.swift in Sources */, D11C00DE000000000000000C /* ZHSWidgetState.swift in Sources */, D14C00000000000000000002, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+
+/* Begin PBXTargetDependency section */
+		8EC81459E2FE5B7206D97B26 /* PBXTargetDependency */ = { isa = PBXTargetDependency; target = AE2E510E4CC6379708E87A1C /* PacketTunnel */; targetProxy = 8474BC0C7423B51CE92386B8 /* PBXContainerItemProxy */; };
+		D11C00DE0000000000000024 /* PBXTargetDependency */ = { isa = PBXTargetDependency; target = D11C00DE000000000000001F /* ZHeadscaleWidgets */; targetProxy = D11C00DE000000000000001E /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
+
+
+/* Begin XCBuildConfiguration section */
+		71A4750FB8138880FC5A9BDA /* Debug (project) */ = { isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				H2T_BUNDLE_ID = tech.zhanchuraev.headtotailwifi;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ENABLE_BITCODE = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			}; name = "Debug"; };
+		0EDE52EF09BC3F0851414E52 /* Release (project) */ = { isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				H2T_BUNDLE_ID = tech.zhanchuraev.headtotailwifi;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ENABLE_BITCODE = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			}; name = "Release"; };
+		CE970D15EC885817BEF7C1F8 /* Debug (host) */ = { isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "Host/HeadToTail.entitlements";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Host/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				CURRENT_PROJECT_VERSION = 29;
+				MARKETING_VERSION = 0.17.0;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+			}; name = "Debug"; };
+		A8313C8649A73C0DB8C9D666 /* Release (host) */ = { isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "Host/HeadToTail.entitlements";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Host/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				CURRENT_PROJECT_VERSION = 29;
+				MARKETING_VERSION = 0.17.0;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			}; name = "Release"; };
+		77C4323487C3E2B350D307EF /* Debug (tunnel) */ = { isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "PacketTunnel/PacketTunnel.entitlements";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "PacketTunnel/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).PacketTunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				CURRENT_PROJECT_VERSION = 29;
+				MARKETING_VERSION = 0.17.0;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				SWIFT_OBJC_BRIDGING_HEADER = "PacketTunnel/GoBridge.h";
+				HEADER_SEARCH_PATHS = ( "$(inherited)", "$(SRCROOT)/../build/ios-arm64", );
+				LIBRARY_SEARCH_PATHS = ( "$(inherited)", "$(SRCROOT)/../build/ios-arm64", );
+				OTHER_LDFLAGS = ( "$(inherited)", "-framework", "CoreFoundation", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "Network", );
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+			}; name = "Debug"; };
+		B82DFAD9EF2D1CB34EE30F03 /* Release (tunnel) */ = { isa = XCBuildConfiguration; buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "PacketTunnel/PacketTunnel.entitlements";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "PacketTunnel/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).PacketTunnel";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				CURRENT_PROJECT_VERSION = 29;
+				MARKETING_VERSION = 0.17.0;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				SWIFT_OBJC_BRIDGING_HEADER = "PacketTunnel/GoBridge.h";
+				HEADER_SEARCH_PATHS = ( "$(inherited)", "$(SRCROOT)/../build/ios-arm64", );
+				LIBRARY_SEARCH_PATHS = ( "$(inherited)", "$(SRCROOT)/../build/ios-arm64", );
+				OTHER_LDFLAGS = ( "$(inherited)", "-framework", "CoreFoundation", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "Network", );
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+			}; name = "Release"; };
+		D11C00DE0000000000000028 /* Debug (widgets) */ = { isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 29;
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Widgets/Info.plist";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ZHS_WIDGET";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 0.17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).ZHeadscaleWidgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = "Debug"; };
+		D11C00DE0000000000000029 /* Release (widgets) */ = { isa = XCBuildConfiguration; buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 29;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Widgets/Info.plist";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ZHS_WIDGET";
+				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
+				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 0.17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).ZHeadscaleWidgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = "Release"; };
+/* End XCBuildConfiguration section */
+
+
+/* Begin XCConfigurationList section */
+		F9598A13CA012492B0A44064 /* Build configuration list for PBXProject "HeadToTail" */ = { isa = XCConfigurationList; buildConfigurations = ( 71A4750FB8138880FC5A9BDA /* Debug */, 0EDE52EF09BC3F0851414E52 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = "Debug"; };
+		F88F060CC2DBC9A2FFA04812 /* Build configuration list for PBXNativeTarget "HeadToTail" */ = { isa = XCConfigurationList; buildConfigurations = ( CE970D15EC885817BEF7C1F8 /* Debug */, A8313C8649A73C0DB8C9D666 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = "Debug"; };
+		BA8648779ABEF8138DCD93AD /* Build configuration list for PBXNativeTarget "PacketTunnel" */ = { isa = XCConfigurationList; buildConfigurations = ( 77C4323487C3E2B350D307EF /* Debug */, B82DFAD9EF2D1CB34EE30F03 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = "Debug"; };
+		D11C00DE0000000000000025 /* Build configuration list for PBXNativeTarget "ZHeadscaleWidgets" */ = { isa = XCConfigurationList; buildConfigurations = ( D11C00DE0000000000000028 /* Debug */, D11C00DE0000000000000029 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = "Debug"; };
+/* End XCConfigurationList section */
+
+	};
+	rootObject = B54FFA1809DC660E6E7D616C /* Project object */;
+}

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+macos/exit-routes.patch whitespace=-blank-at-eol,-space-before-tab
+tools/intent-index/** whitespace=-blank-at-eof

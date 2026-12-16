@@ -1,0 +1,49 @@
+package ipnlocal
+
+import (
+    "testing"
+    "net/netip"
+    "tailscale.com/ipn"
+    "tailscale.com/tailcfg"
+    "tailscale.com/types/dnstype"
+    "tailscale.com/types/netmap"
+)
+
+func TestHeadToTailLegacyExitDNS(t *testing.T) {
+    for _, tc := range []struct {
+        name string
+        exit tailcfg.StableNodeID
+        defaults, fallback []*dnstype.Resolver
+        want []string
+    }{
+        {name: "legacy exit with no DNS", exit: "legacy", want: []string{"1.1.1.1", "1.0.0.1"}},
+        {name: "retain supplied fallback", exit: "legacy", fallback: []*dnstype.Resolver{{Addr: "9.9.9.9"}}, want: []string{"9.9.9.9"}},
+        {name: "retain control resolvers", exit: "legacy", defaults: []*dnstype.Resolver{{Addr: "8.8.8.8"}}, want: []string{"8.8.8.8"}},
+        {name: "split tunnel unchanged"},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            nm := &netmap.NetworkMap{DNS: tailcfg.DNSConfig{Resolvers: tc.defaults, FallbackResolvers: tc.fallback}}
+            prefs := &ipn.Prefs{CorpDNS: true, ExitNodeID: tc.exit}
+            got := dnsConfigForNetmap(nm, nil, prefs.View(), false, t.Logf, "ios")
+            if len(got.DefaultResolvers) != len(tc.want) { t.Fatalf("resolvers=%v, want=%v", got.DefaultResolvers, tc.want) }
+            for i, want := range tc.want { if got.DefaultResolvers[i].Addr != want { t.Fatalf("resolver %d=%s, want %s",i,got.DefaultResolvers[i].Addr,want) } }
+        })
+    }
+}
+
+func TestHeadToTailExitDNSService(t *testing.T) {
+    for _, service := range []bool{false, true} {
+        peer := &tailcfg.Node{ID: 2, StableID: "exit", Cap: 26,
+            Addresses: []netip.Prefix{netip.MustParsePrefix("100.101.102.2/32")},
+            Hostinfo: (&tailcfg.Hostinfo{}).View()}
+        if service { peer.Hostinfo = (&tailcfg.Hostinfo{Services: []tailcfg.Service{{Proto: tailcfg.PeerAPI4, Port: 61927}}}).View() }
+        nm := &netmap.NetworkMap{SelfNode: (&tailcfg.Node{Addresses: []netip.Prefix{netip.MustParsePrefix("100.101.102.10/32")}}).View()}
+        peers := map[tailcfg.NodeID]tailcfg.NodeView{2: peer.View()}
+        url, ok := exitNodeCanProxyDNS(nm, peers, "exit")
+        if ok != service { t.Fatalf("service=%v: URL=%q ok=%v",service,url,ok) }
+        cfg := dnsConfigForNetmap(nm, peers, (&ipn.Prefs{CorpDNS: true, ExitNodeID: "exit"}).View(), false, t.Logf, "ios")
+        if service {
+            if len(cfg.DefaultResolvers) != 1 || cfg.DefaultResolvers[0].Addr != "http://100.101.102.2:61927/dns-query" { t.Fatalf("proxy not retained: %v",cfg.DefaultResolvers) }
+        } else if len(cfg.DefaultResolvers) != 2 || cfg.DefaultResolvers[0].Addr != "1.1.1.1" { t.Fatalf("fallback missing: %v",cfg.DefaultResolvers) }
+    }
+}

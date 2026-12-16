@@ -1,0 +1,36 @@
+//go:build darwin
+
+package osrouter
+
+import (
+	"net/netip"
+	"slices"
+	"testing"
+)
+
+func TestHeadToTailMacOSRoutePrefixes(t *testing.T) {
+	for _, test := range []struct {
+		input    string
+		public   []string
+		reserved string
+	}{
+		{"0.0.0.0/0", []string{"1.1.1.1", "64.0.0.1", "145.241.199.87", "223.255.255.255"}, "0.1.2.3"},
+		{"::/0", []string{"2001:4860:4860::8888", "2606:4700:4700::1111", "fd7a:115c:a1e0::6"}, "::1"},
+	} {
+		routes := macOSRoutePrefixes(netip.MustParsePrefix(test.input))
+		for _, route := range routes {
+			if route.Addr().IsUnspecified() || route.Contains(netip.MustParseAddr(test.reserved)) {
+				t.Fatalf("unsafe route: %s", route)
+			}
+		}
+		for _, ip := range test.public {
+			if !slices.ContainsFunc(routes, func(p netip.Prefix) bool { return p.Contains(netip.MustParseAddr(ip)) }) {
+				t.Errorf("public address %s not covered", ip)
+			}
+		}
+	}
+	peer := netip.MustParsePrefix("100.101.102.2/32")
+	if got := macOSRoutePrefixes(peer); !slices.Equal(got, []netip.Prefix{peer}) {
+		t.Fatalf("peer route changed: %v", got)
+	}
+}
