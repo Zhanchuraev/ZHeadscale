@@ -13,7 +13,7 @@ cat > "$work/clang-ios" <<'CLANG'
 #!/bin/bash
 exec "$(xcrun --sdk iphoneos --find clang)" -arch arm64 \
     -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
-    -miphoneos-version-min=27.2.1 "$@"
+    -miphoneos-version-min=27.1 "$@"
 CLANG
 chmod +x "$work/clang-ios"
 mkdir -p "$module/build/ios-arm64" "$project/dist"
@@ -31,11 +31,16 @@ mkdir -p "$module/build/ios-arm64" "$project/dist"
 )
 xcrun xcodebuild -project "$project/HeadToTail.xcodeproj" -scheme HeadToTail \
     -configuration Release -destination 'generic/platform=iOS' \
-    -derivedDataPath "$project/DerivedData" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" LD_AD_HOC_CODE_SIGNING_ALLOWED=NO build
+    -derivedDataPath "$project/DerivedData" IPHONEOS_DEPLOYMENT_TARGET=27.1 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" LD_AD_HOC_CODE_SIGNING_ALLOWED=NO build
 
 app="$project/DerivedData/Build/Products/Release-iphoneos/HeadToTail.app"
 mkdir "$work/Payload"
 ditto "$app" "$work/Payload/HeadToTail.app"
+# The binary targets the 27.1 SDK available on the build host. Raise the
+# installation floor on all three unsigned bundles, as for the Linux build.
+for bundle in "$work/Payload/HeadToTail.app" "$work/Payload/HeadToTail.app/PlugIns/"*.appex; do
+    /usr/bin/plutil -replace MinimumOSVersion -string 27.2.1 "$bundle/Info.plist"
+done
 # Remove local debug paths from the binaries that ship in the unsigned archive.
 xcrun strip -S "$work/Payload/HeadToTail.app/HeadToTail"
 xcrun strip -S "$work/Payload/HeadToTail.app/PlugIns/PacketTunnel.appex/PacketTunnel"
