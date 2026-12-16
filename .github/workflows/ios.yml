@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - 'releases/v0.17.0.md'
+      - '.github/workflows/ios.yml'
+      - 'tools/build-ios.sh'
+      - 'tools/verify-xcode-ipa.py'
+      - 'experiments/tsnet-probe/**'
   workflow_dispatch:
 
 permissions:
@@ -79,6 +83,10 @@ jobs:
           ipa=ZHeadscale-0.17.0-unsigned.ipa
           signing=ZHeadscale-0.17.0-signing.zip
           sha256sum --check "$ipa.sha256" "$signing.sha256"
+          if gh release view v0.17.0 >/dev/null 2>&1; then
+            echo "Version already released, preserving existing assets."
+            exit 0
+          fi
           test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release create v0.17.0 --target "$GITHUB_SHA" --title "ZHeadscale 0.17.0 · iOS и iPadOS" \
             --notes-file notes.md "$ipa" "$ipa.sha256" "$signing" "$signing.sha256"

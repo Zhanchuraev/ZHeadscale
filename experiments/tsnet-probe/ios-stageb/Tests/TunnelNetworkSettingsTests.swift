@@ -18,7 +18,7 @@ struct TunnelNetworkSettingsTests {
             localWiFiPrefix: "192.168.10.0/24", incomingRoutes: received)
         let installed = selected.ipv4Settings?.includedRoutes ?? []
         precondition(installed.map(\.destinationAddress) == ["100.64.0.0", "10.7.0.1", "10.12.0.0", "8.8.8.8"])
-        precondition(installed.map(\.subnetMask) == ["255.192.0.0", "255.255.255.255", "255.255.0.0", "255.255.255.255"])
+        precondition(installed.map(\.destinationSubnetMask) == ["255.192.0.0", "255.255.255.255", "255.255.0.0", "255.255.255.255"])
         precondition(selected.dnsSettings == nil)
         let originalExit = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: true,
             dnsServers: [], dnsDomains: [], magicDNS: false, incomingRoutes: received)
@@ -46,19 +46,26 @@ struct TunnelNetworkSettingsTests {
             precondition(combined.dnsSettings?.matchDomains == (fullTunnel ? [""] : ["mesh.example"]))
         }
 
-        if #available(iOS 27, macOS 27, *) {
-            for fullTunnel in [false, true] {
+        // A LAN exception is an exact excluded route, not a system-wide
+        // excludeLocalNetworks flag. Check the same settings on both SDKs.
+        for fullTunnel in [false, true] {
+            for allowLAN in [false, true] {
                 let combined = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: fullTunnel,
                     dnsServers: [], dnsDomains: ["mesh.example"], magicDNS: true,
-                    localJIT: true, allowLocalNetwork: true)
-                precondition(combined.includeAllNetworks == (fullTunnel ? .iPv4 : .none))
-                if fullTunnel { precondition(combined.excludeLocalNetworks == .iPv4) }
+                    localJIT: true, allowLocalNetwork: allowLAN, localWiFiPrefix: "192.168.10.0/24")
+                let excluded = combined.ipv4Settings?.excludedRoutes ?? []
+                let shouldExclude = fullTunnel && allowLAN
+                precondition(excluded.map(\.destinationAddress) == (shouldExclude ? ["192.168.10.0"] : []))
+                precondition(excluded.map(\.destinationSubnetMask) == (shouldExclude ? ["255.255.255.0"] : []))
                 precondition(combined.ipv4Settings?.includedRoutes?.map(\.destinationAddress)
                              == [fullTunnel ? "0.0.0.0" : "100.64.0.0", "10.7.0.1"])
                 precondition(combined.dnsSettings?.matchDomains == (fullTunnel ? [""] : ["mesh.example"]))
             }
-            precondition(full.includeAllNetworks == .none)
         }
+        let noPrefix = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: true,
+            dnsServers: [], dnsDomains: [], magicDNS: false, allowLocalNetwork: true)
+        precondition(noPrefix.ipv4Settings?.excludedRoutes?.isEmpty != false)
+        precondition(full.ipv4Settings?.excludedRoutes?.isEmpty != false)
 
         let networkDNS = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
             dnsServers: [], dnsDomains: ["mesh.example"], magicDNS: true,
