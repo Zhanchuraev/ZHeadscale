@@ -1135,14 +1135,29 @@ final class H2TVPNController: ObservableObject {
         return address
     }
 
+    // Status updates redraw the dashboard frequently. Decode the list catalog
+    // only when the stored value changes, including when switching servers.
+    private var routeCatalogCache: (server: String, data: Data, lists: [H2TSiteList])?
+    private var routeCatalog: [H2TSiteList]? {
+        guard let server = routeSettingsServer, let data = preferences.data(forKey: H2TRouteCatalog.key) else {
+            routeCatalogCache = nil
+            return nil
+        }
+        if let cache = routeCatalogCache, cache.server == server, cache.data == data { return cache.lists }
+        guard let rows = try? PropertyListDecoder().decode([H2TSiteList].self, from: data) else { return nil }
+        routeCatalogCache = (server, data, rows)
+        return rows
+    }
+
     var selectedRoutes: H2TSelectedRoutes {
         guard let server = routeSettingsServer, running, !profileNetwork.isEmpty,
               let document = profileDocument, appliedProfileRevision == document.revision.uuidString,
               let owner = devices.first(where: { $0.selfDevice && !$0.id.isEmpty }) else {
-            return H2TSelectedRoutes(wifiGatewaySettings)
+            return H2TSelectedRoutes(wifiGatewaySettings, catalog: routeCatalog)
         }
         let scope = document.routeSourceKey(server: server, network: currentNetwork)
-        return H2TSelectedRoutes(wifiGatewaySettings, scope: scope, ownerID: owner.id)
+        return H2TSelectedRoutes(wifiGatewaySettings, scope: scope, ownerID: owner.id,
+                                 catalog: routeCatalog)
     }
 
     var routePreferenceSummary: String {
@@ -1192,8 +1207,11 @@ final class H2TVPNController: ObservableObject {
                 }
             }
             values["sharePublic"] = checked.sharePublic
-            values["publicRoutes"] = checked.publicRoutes
-            return saveGateway(values)
+            values["publicRoutes"] = checked.projection
+            let data = try PropertyListEncoder().encode(checked.lists)
+            let result = saveGateway(values)
+            if result.isEmpty { preferences.set(data, forKey: H2TRouteCatalog.key) }
+            return result
         } catch { return error.localizedDescription }
     }
     #endif

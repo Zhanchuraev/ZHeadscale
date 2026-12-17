@@ -3,7 +3,8 @@ import Foundation
 // The app and the tunnel share the same parser. The wire format stays compatible
 // with existing single-CIDR profiles. Only the tunnel can resolve automatic mode.
 enum H2TWiFiRoutes {
-    static let maximumCount = 64
+    static let maximumCount = 64 // connected LAN selection, independent of public sites
+    static let maximumIncoming = 1024
 
     private struct Prefix: Equatable {
         let base: UInt32
@@ -49,7 +50,8 @@ enum H2TWiFiRoutes {
         "198.51.100.0/24", "203.0.113.0/24"].compactMap(Prefix.init)
 
     static func isPublicSite(_ text: String) -> Bool {
-        guard let prefix = Prefix(text), prefix.bits >= 24, isLocalPrefix(text), !isPrivateLAN(text) else { return false }
+        guard let prefix = Prefix(text), prefix.bits >= 14, isLocalPrefix(text),
+              !privateLAN.contains(where: { $0.overlaps(prefix) }) else { return false }
         return !nonPublic.contains { $0.overlaps(prefix) }
     }
     // Check an address against routes already committed by NetworkExtension.
@@ -70,8 +72,10 @@ enum H2TWiFiRoutes {
     // A received prefix must never override a connected subnet or local JIT.
     static func incoming(_ prefixes: [String], excluding local: [String], jit: Bool) -> [String] {
         let blocked = local + (jit ? ["10.7.0.1/32", "10.7.1.1/32"] : [])
-        return Set(prefixes.prefix(256).filter { item in
-            isLocalPrefix(item) && !blocked.contains(where: { overlaps(item, $0) })
+        let exclusions = blocked.compactMap(Prefix.init)
+        return Set(prefixes.prefix(maximumIncoming).filter { item in
+            guard let prefix = Prefix(item), isPrivateLAN(item) || isPublicSite(item) else { return false }
+            return !exclusions.contains { prefix.overlaps($0) }
         }).sorted()
     }
 
@@ -150,7 +154,9 @@ struct H2TReceivePolicy: Equatable {
         guard enabled else { return [] }
         if legacyAll {
             return H2TWiFiRoutes.reconcile(enabled: true, confirmed: confirmed, installed: installed,
-                                            excluding: local, jit: jit)
+                                            excluding: local, jit: jit).filter { cidr in
+                H2TWiFiRoutes.isPrivateLAN(cidr) || (Int(cidr.split(separator: "/").last ?? "") ?? 0) >= 24
+            }
         }
         // Unknown status can retain LANs, never the previous source's sites.
         return H2TWiFiRoutes.incoming(confirmed ?? installed, excluding: local, jit: jit).filter { cidr in
@@ -335,7 +341,7 @@ struct H2TVPNRuntime: Codable {
          localWiFiSubnet: String? = nil, localNetworks: [H2TLocalNetwork] = [], gatewaySettled: Bool? = nil,
          incoming: [String]? = nil,
          traffic: (received: Int64, sent: Int64)? = nil) {
-        installedExternal = incoming.map { Array($0.prefix(256).filter(H2TWiFiRoutes.isPublicSite)) }
+        installedExternal = incoming.map { Array($0.prefix(H2TWiFiRoutes.maximumIncoming).filter(H2TWiFiRoutes.isPublicSite)) }
         self.gatewaySettled = gatewaySettled
         self.server = server
         self.registrationURL = registrationURL

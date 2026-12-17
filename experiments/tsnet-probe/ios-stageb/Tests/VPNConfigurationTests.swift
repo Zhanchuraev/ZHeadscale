@@ -249,7 +249,53 @@ struct VPNConfigurationTests {
                      ["1.1.1.0/24", "192.168.1.0/24", "8.8.8.8/32"])
         precondition(combined.routes(confirmed: nil, installed: mixed, local: [], jit: true) == ["192.168.1.0/24"])
         precondition(combined.routes(confirmed: [], installed: mixed, local: [], jit: true).isEmpty)
+        let wide = ["64.15.112.0/20", "104.237.160.0/19", "136.22.128.0/19", "172.110.32.0/21",
+                    "208.65.152.0/22", "208.117.224.0/19", "216.73.80.0/20", "216.239.60.0/24", "8.8.0.0/14"]
+        precondition(scoped.routes(confirmed: wide, installed: [], local: [], jit: false) == wide.sorted())
+        precondition(H2TWiFiRoutes.matchedExternal("64.15.127.255", in: wide) == "64.15.112.0/20")
+        precondition(H2TWiFiRoutes.matchedExternal("64.15.128.0", in: wide) == nil)
+        precondition(scoped.routes(confirmed: wide, installed: [], local: ["64.15.123.0/24"], jit: false).count == wide.count - 1)
+        precondition(localOnly.routes(confirmed: wide, installed: [], local: [], jit: false).isEmpty)
+        let oldAll = H2TReceivePolicy(legacyAll: true)
+        precondition(oldAll.routes(confirmed: wide, installed: [], local: [], jit: false) == ["216.239.60.0/24"])
+        let incomingBatch = (0..<1030).map { "8.9.\($0 / 256).\($0 % 256)/32" }
+        precondition(scoped.routes(confirmed: incomingBatch, installed: [], local: [], jit: false).count == 1024)
+        try testSiteCatalog()
         print("Independent publication, scoped public sources, LAN reception, legacy and JIT exclusions passed")
         print("Headscale standalone preferences, override expiration and registration messaging passed")
+    }
+
+    private static func testSiteCatalog() throws {
+        let legacy = H2TRouteCatalog.restore(nil, legacy: "example.org,8.8.8.8/32")
+        precondition(legacy.count == 1 && legacy[0].selected && legacy[0].name == "Мои маршруты")
+        let converted = try H2TRouteCatalog.projection(legacy, enabled: true)
+        precondition(converted == "example.org,8.8.8.8/32")
+        let raw = "\u{FEFF}Video\\.Example.org.\r\n8.8.8.8,\n64.15.112.0/20\nvideo.example.org\n2001:4860:4805::/48\n2620:11a:a000::/40"
+        let parsed = try H2TRouteCatalog.parse(raw)
+        precondition(parsed == ["video.example.org","8.8.8.8/32","64.15.112.0/20","2001:4860:4805::/48","2620:11a:a000::/40"])
+        let draft = H2TSiteList(name: "Video", entries: parsed)
+        let disabled = try H2TRouteCatalog.projection([draft], enabled: false)
+        precondition(disabled.isEmpty && (try? H2TRouteCatalog.projection([draft], enabled: true)) == nil)
+        var picked = draft
+        picked.selected = true
+        let lists = legacy + [picked, H2TSiteList(name: "Draft", entries: ["1.1.1.1/32"])]
+        let result = try H2TRouteCatalog.projection(lists, enabled: true)
+        precondition(result == "example.org,8.8.8.8/32,video.example.org,64.15.112.0/20")
+        let data = try PropertyListEncoder().encode(lists)
+        precondition(H2TRouteCatalog.restore(data, legacy: result) == lists)
+        for bad in ["8.8.0.0/13", "192.168.0.0/14", "100.64.0.1", "127.0.0.1", "10.0.0.0/8",
+                    "64.15.112.1/20", "2001:db8::/32", "2001:4860:4805::1/48", "example.org/path",
+                    "foo.lan", "foo.ts.net", "*.example.org", "0.0.0.0/0", "::/0"] {
+            precondition((try? H2TRouteCatalog.parse(bad)) == nil, bad)
+        }
+        let big = (0...2048).map { "video\($0).example.org" }
+        var many = H2TSiteList(name: "Large", entries: Array(big.prefix(1024)), selected: true)
+        _ = try H2TRouteCatalog.projection([many], enabled: true)
+        many.entries = Array(big.prefix(2048))
+        _ = try H2TRouteCatalog.projection([many], enabled: false)
+        precondition((try? H2TRouteCatalog.projection([many], enabled: true)) == nil)
+        many.entries = big
+        precondition((try? H2TRouteCatalog.projection([many], enabled: false)) == nil)
+        print("Site catalog migration, mixed TXT, publication isolation, normalization and limits passed")
     }
 }

@@ -19,7 +19,7 @@ xcrun swiftc "$TUNNEL/RecoveryPolicy.swift" "$TESTS/RecoveryPolicyTests.swift" -
 "$TMP/recovery-tests"
 xcrun swiftc "$TUNNEL/ExitNodePolicy.swift" "$TESTS/ExitNodePolicyTests.swift" -o "$TMP/policy-tests"
 "$TMP/policy-tests"
-xcrun swiftc "$TUNNEL/ExitNodePolicy.swift" "$TUNNEL/VPNConfiguration.swift" "$TESTS/VPNConfigurationTests.swift" -o "$TMP/vpn-configuration-tests"
+xcrun swiftc "$TUNNEL/ExitNodePolicy.swift" "$TUNNEL/VPNConfiguration.swift" "$HOST/RouteCatalog.swift" "$TESTS/VPNConfigurationTests.swift" -o "$TMP/vpn-configuration-tests"
 "$TMP/vpn-configuration-tests"
 xcrun swiftc "$TUNNEL/VPNStartup.swift" "$TESTS/VPNStartupTests.swift" -o "$TMP/vpn-startup-tests"
 "$TMP/vpn-startup-tests"

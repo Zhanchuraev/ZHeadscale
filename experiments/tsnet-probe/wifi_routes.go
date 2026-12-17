@@ -13,6 +13,7 @@ type wifiGateway struct {
 	subnets []netip.Prefix
 	locals  []netip.Prefix
 	public  []netip.Prefix
+	missing []string
 	accept  bool
 	exit    bool
 }

@@ -26,7 +26,7 @@ enum H2TServerAddress {
     }
 
     private static let preferenceKeys = [
-        "networkProfiles.v1", "expiredProfileOverrideID", "wifiGatewaySettings",
+        "networkProfiles.v1", "expiredProfileOverrideID", "wifiGatewaySettings", "publicRouteCatalog.v1",
         "exitPolicyMode", "exitPolicySSIDs", "preferredExitNodeID",
         "allowLocalNetwork", "useNetworkDNSInSplitTunnel"
     ]

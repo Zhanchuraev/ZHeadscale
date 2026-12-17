@@ -186,7 +186,25 @@ func TestScopedIncomingRoutes(t *testing.T) {
 		return &ipnstate.PeerStatus{ID: tailcfg.StableNodeID(id), HostName: "same-name", Online: true, InNetworkMap: true,
 			TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.17")}, PrimaryRoutes: &primary}
 	}
-	source := makePeer("chosen", "10.3.0.0/16", "8.8.8.0/24", "8.8.4.4/32", "9.9.9.9/32", "1.1.1.0/24", "8.0.0.0/16", "192.0.2.0/24", "100.64.0.1/32", "0.0.0.0/0", "::/0")
+	wide := makePeer("chosen", "64.15.112.0/20", "8.8.0.0/14")
+	probe := &ipnstate.Status{BackendState: "Running", Self: makePeer("phone"), Peer: map[key.NodePublic]*ipnstate.PeerStatus{key.NewNode().Public(): wide}}
+	pick := h2tCommand{RouteOwnerID: "phone", RouteSources: []string{"chosen"}}
+	if got := incomingFromPeers(probe, nil, pick); !slices.Equal(got, []string{"8.8.0.0/14", "64.15.112.0/20"}) {
+		t.Fatal(got)
+	}
+	if got := incomingFromPeers(probe, nil, h2tCommand{AcceptRoutes: true}); len(got) != 0 {
+		t.Fatal("legacy grant enlarged")
+	}
+	many := []string{"192.168.32.0/24"}
+	for i := range 1030 {
+		many = append(many, fmt.Sprintf("8.5.%d.%d/32", i/256, i%256))
+	}
+	probe.Peer = map[key.NodePublic]*ipnstate.PeerStatus{key.NewNode().Public(): makePeer("chosen", many...)}
+	pick.AcceptLAN = true
+	if got := incomingFromPeers(probe, nil, pick); len(got) != 1024 || !slices.Contains(got, "192.168.32.0/24") {
+		t.Fatal("LAN displaced", len(got))
+	}
+	source := makePeer("chosen", "10.3.0.0/16", "8.8.8.0/24", "8.8.4.4/32", "9.9.9.9/32", "1.1.1.0/24", "8.0.0.0/12", "192.0.2.0/24", "100.64.0.1/32", "0.0.0.0/0", "::/0")
 	other := makePeer("other", "192.168.33.0/24", "1.0.0.1/32")
 	st := &ipnstate.Status{BackendState: "Running", Self: makePeer("phone", "9.9.9.9/32"),
 		Peer: map[key.NodePublic]*ipnstate.PeerStatus{key.NewNode().Public(): source, key.NewNode().Public(): other}}
@@ -265,12 +283,12 @@ func TestIncomingPrimaryRoutes(t *testing.T) {
 		t.Fatal("AllowedIPs treated as primary routes")
 	}
 	many := []netip.Prefix{}
-	for i := range 301 {
+	for i := range maxIncomingRoutes + 1 {
 		many = append(many, netip.MustParsePrefix(fmt.Sprintf("10.%d.%d.0/24", i/256, i%256)))
 	}
 	primary = views.SliceOf(many)
 	online.PrimaryRoutes = &primary
-	if len(incomingFromPeers(st, nil, legacy)) != 256 {
+	if len(incomingFromPeers(st, nil, legacy)) != maxIncomingRoutes {
 		t.Fatal("missing route cap")
 	}
 }

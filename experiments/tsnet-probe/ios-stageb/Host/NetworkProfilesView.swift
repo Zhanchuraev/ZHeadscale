@@ -12,9 +12,10 @@ struct H2TSelectedRoutes: Equatable {
     var acceptExternal: Bool
     var sourceIDs: Set<String>
     var sharePublic: Bool
-    var publicRoutes: String
+    var lists: [H2TSiteList]
+    fileprivate(set) var projection = ""
 
-    init(_ values: [String: Any]? = nil, scope: String? = nil, ownerID: String = "") {
+    init(_ values: [String: Any]? = nil, scope: String? = nil, ownerID: String = "", catalog: [H2TSiteList]? = nil) {
         self.scope = scope
         self.ownerID = ownerID
         let policy = H2TVPNPreferences.WiFiGateway(values ?? [:]).receivePolicy(scope: scope)
@@ -23,7 +24,7 @@ struct H2TSelectedRoutes: Equatable {
         acceptExternal = policy.usesExternal && ownerID == policy.ownerID
         sourceIDs = acceptExternal ? Set(policy.sourceIDs) : []
         sharePublic = values?["sharePublic"] as? Bool ?? false
-        publicRoutes = values?["publicRoutes"] as? String ?? ""
+        lists = catalog ?? H2TRouteCatalog.restore(nil, legacy: values?["publicRoutes"] as? String ?? "")
     }
 
     var receives: Bool { legacyAll || acceptLAN || acceptExternal }
@@ -36,58 +37,14 @@ struct H2TSelectedRoutes: Equatable {
         }
     }
 
-    private static func prefix(_ value: String) -> String? {
-        // The shared parser also excludes loopback, link-local, tailnet and
-        // multicast addresses. Require the exact base to avoid broadening a host.
-        let cidr = value.contains("/") ? value : value + "/32"
-        return H2TWiFiRoutes.isPublicSite(cidr) ? cidr : nil
-    }
-
-    private static func domain(_ value: String) -> String? {
-        guard value.utf8.allSatisfy({ $0 < 128 }) else { return nil }
-        let name = (value.hasSuffix(".") ? String(value.dropLast()) : value).lowercased()
-        let labels = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard name.count <= 253, labels.count > 1, let last = labels.last,
-              last.contains(where: { $0.isLetter }),
-              name != "ts.net", !name.hasSuffix(".ts.net"),
-              !["local", "localhost", "lan", "home", "internal", "invalid", "arpa", "onion", "ts", "test", "example"].contains(String(last)),
-              labels.allSatisfy({ label in
-                  (1...63).contains(label.count) && label.first != "-" && label.last != "-" &&
-                  label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-              }) else { return nil }
-        return name
-    }
-
     func checked() throws -> Self {
         if !legacyAll && acceptExternal {
             guard scope != nil, !ownerID.isEmpty, !sourceIDs.isEmpty, sourceIDs.count <= 64, !sourceIDs.contains(ownerID), !sourceIDs.contains("") else {
                 throw H2TProfileUIError("Подключитесь к VPN и выберите от 1 до 64 источников внешних маршрутов.")
             }
         }
-        guard publicRoutes.utf8.count <= H2TWiFiRoutes.maximumCount * 256 else { throw H2TProfileUIError("Список слишком длинный.") }
-        let entries = publicRoutes.split { $0.isNewline || $0 == "," }
-            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        guard !sharePublic || !entries.isEmpty else { throw H2TProfileUIError("Добавьте хотя бы один адрес для раздачи.") }
-        guard entries.count <= H2TWiFiRoutes.maximumCount else { throw H2TProfileUIError("Допустимо не более 64 записей.") }
-        var result = [String]()
-        var prefixes = [String]()
-        for (index, entry) in entries.enumerated() {
-            if let cidr = Self.prefix(entry) {
-                guard !prefixes.contains(where: { H2TWiFiRoutes.overlaps(cidr, $0) }) else {
-                    throw H2TProfileUIError("Запись \(index + 1) пересекается с другим адресом в списке.")
-                }
-                prefixes.append(cidr)
-                result.append(cidr)
-            } else if let name = Self.domain(entry) {
-                guard !result.contains(name) else { throw H2TProfileUIError("Запись \(index + 1) повторяет домен.") }
-                result.append(name)
-            } else {
-                throw H2TProfileUIError("Проверьте запись \(index + 1). Укажите точный домен, публичный IPv4 или адрес начала подсети с маской от /24 до /32.")
-            }
-        }
         var copy = self
-        copy.publicRoutes = result.joined(separator: ",")
+        copy.projection = try H2TRouteCatalog.projection(lists, enabled: sharePublic)
         return copy
     }
 }
@@ -205,16 +162,12 @@ struct H2TSelectedRoutesView: View {
     @State private var loaded = false
     @State private var confirmation = false
     @State private var formError = ""
-    @FocusState private var typing: Bool
+    @State private var editing: H2TSiteList?
+    @State private var removing: H2TSiteList?
 
     private var locked: Bool {
         vpn.busy || vpn.savingAutoConnect || vpn.retryingConnection ||
         (vpn.active && !vpn.running) || (vpn.running && (vpn.providerUnavailable || vpn.gatewayPhase == .applying))
-    }
-
-    private var list: Binding<String> {
-        Binding(get: { draft.publicRoutes.replacingOccurrences(of: ",", with: "\n") },
-                set: { draft.publicRoutes = $0.replacingOccurrences(of: "\n", with: ",") })
     }
 
     var body: some View {
@@ -265,18 +218,45 @@ struct H2TSelectedRoutesView: View {
         .onChange(of: vpn.selectedRoutes) { _, value in
             guard loaded, server == vpn.routeSettingsServer, value != saved else { return }
             confirmation = false
+            editing = nil
+            removing = nil
             let edited = draft != saved
             saved = value
             draft = value
             if edited { formError = "Профиль изменился. Открыты его текущие настройки." }
         }
         .onChange(of: draft) { _, _ in formError = "" }
+        .onChange(of: vpn.routeSettingsServer) { _, current in
+            if current != server { editing = nil; removing = nil; confirmation = false }
+        }
+        .sheet(item: $editing) { row in
+            H2TRouteListEditor(list: row) { updated in
+                guard loaded, server != nil, server == vpn.routeSettingsServer, vpn.selectedRoutes == saved else {
+                    throw H2TCatalogError("Профиль изменился. Откройте маршруты заново.")
+                }
+                var rows = draft.lists
+                if let index = rows.firstIndex(where: { $0.id == updated.id }) { rows[index] = updated }
+                else { rows.append(updated) }
+                try H2TRouteCatalog.validate(rows)
+                draft.lists = rows
+                if !rows.contains(where: \.selected) { draft.sharePublic = false }
+            }
+        }
+        .confirmationDialog("Удалить список из этого профиля?",
+                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { row in
+            Button("Удалить «\(row.name)»", role: .destructive) {
+                draft.lists.removeAll { $0.id == row.id }
+                if !draft.lists.contains(where: \.selected) { draft.sharePublic = false }
+            }
+            Button("Отмена", role: .cancel) {}
+        }
         .confirmationDialog("Применить изменения маршрутов?", isPresented: $confirmation, titleVisibility: .visible) {
             Button("Применить") { apply() }.disabled(locked)
             Button("Отмена", role: .cancel) {}
         } message: {
             Text(receiveSummary + " " +
-                 (draft.sharePublic ? "Другие устройства смогут обращаться к указанным адресам через это устройство. Доступ зависит от правил сервера." :
+                 (draft.sharePublic ? "Через это устройство: " + draft.lists.filter(\.selected).map(\.name).joined(separator: ", ") + ". Доступ зависит от правил сервера." :
                     "Раздача публичных адресов выключена.") + " Настройки локальных сетей и Exit Node сохранятся.")
         }
     }
@@ -346,38 +326,59 @@ struct H2TSelectedRoutesView: View {
             } else if draft.scope == nil || draft.ownerID.isEmpty {
                 Text("Подключитесь к VPN, чтобы выбрать источники.")
             } else {
-                Text("Приём не меняет публикацию ваших сетей. Принимаются одобренные внешние IPv4 от /24 до /32. Остальные сайты открываются как обычно.")
+                Text("Приём не меняет публикацию ваших сетей. От выбранных источников принимаются одобренные IPv4 от /14 до /32. Всего до 1024 маршрутов вместе с LAN. Общие адреса могут затронуть другие сайты.")
                 if !vpn.exitNodeID.isEmpty { Text("Для выборочного приёма отключите Exit Node.") }
             }
         }
     }
 
-    private var share: some View {
+    private func selection(for row: H2TSiteList) -> Binding<Bool> {
+        Binding(get: { draft.lists.first { $0.id == row.id }?.selected ?? false }, set: { active in
+            guard let index = draft.lists.firstIndex(where: { $0.id == row.id }) else { return }
+            draft.lists[index].selected = active
+            if !draft.lists.contains(where: \.selected) { draft.sharePublic = false }
+        })
+    }
+
+    @ViewBuilder private var share: some View {
         Section {
-            Toggle("Публиковать маршруты", isOn: $draft.sharePublic)
-            if draft.sharePublic || !draft.publicRoutes.isEmpty {
-                TextField("example.org, 1.1.1.1, 8.8.8.0/24", text: list, axis: .vertical)
-                    .lineLimit(3...10)
-                    .font(.body.monospaced())
-                    .keyboardType(.asciiCapable)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($typing)
-                    .accessibilityLabel("Публичные адреса для раздачи")
-                Text("Записей: \(draft.publicRoutes.split(separator: ",").count) из 64")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if !draft.publicRoutes.isEmpty {
-                    Button("Очистить список", role: .destructive) {
-                        draft.publicRoutes = ""
-                        draft.sharePublic = false
+            ForEach(draft.lists) { row in
+                HStack {
+                    Button { editing = row } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.name).font(.body)
+                            Text(row.summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityHint("Редактировать список")
+                    Toggle("Выбрать «\(row.name)»", isOn: selection(for: row))
+                        .labelsHidden()
+                        .disabled(!row.publishable)
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button("Удалить", systemImage: "trash", role: .destructive) { removing = row }
                 }
             }
+            Button { editing = H2TSiteList() } label: { Label("Добавить список", systemImage: "plus") }
+        } header: {
+            Text("Списки маршрутов")
+        } footer: {
+            Text("Записей \(draft.lists.reduce(0) { $0 + $1.entries.count }) из 2048. Добавьте список вручную или загрузите TXT из TailscaleKeen. Отметьте нужные списки и включите публикацию ниже.")
+        }
+
+        Section {
+            Toggle("Публиковать маршруты", isOn: $draft.sharePublic)
+                .disabled(!draft.sharePublic && !draft.lists.contains(where: \.selected))
+            if !draft.lists.isEmpty {
+                LabeledContent("Выбрано списков", value: String(draft.lists.filter(\.selected).count))
+            }
         } header: { Text("Публикация маршрутов") } footer: {
-            Text("До 64 записей, через запятую или по одной в строке. Локальные сети и все IPv4, найденные по DNS, занимают места в общем лимите 64 маршрутов. Укажите точный домен без маски, публичный IPv4 или подсеть от /24 до /32. Для локальных адресов откройте «Локальные сети».")
+            Text("До 1024 активных доменов и IPv4. После проверки DNS — до 256 маршрутов вместе с локальными сетями. IPv6 хранится для экспорта. Выход через текущую сеть устройства без Exit Node.")
             if draft.sharePublic {
-                Text("Для домена объявляются найденные IPv4-адреса. Поддомены добавляйте отдельно. Сайты с общим IP тоже могут сменить маршрут. В Headscale может потребоваться одобрение.")
-                Text("Если системный DNS указывает на сам телефон или Tailscale, для доменов используется резервный DNS Cloudflare.")
+                Text("Общие IP могут затронуть другие сайты. Проверьте одобрение в Headscale. Если системный DNS указывает на телефон или Tailscale, используется резервный DNS Cloudflare.")
             }
         }
     }
@@ -386,7 +387,6 @@ struct H2TSelectedRoutesView: View {
         Section {
             if !formError.isEmpty { Text(formError).foregroundStyle(.red) }
             Button("Проверить и применить") {
-                typing = false
                 do {
                     _ = try draft.checked()
                     confirmation = true

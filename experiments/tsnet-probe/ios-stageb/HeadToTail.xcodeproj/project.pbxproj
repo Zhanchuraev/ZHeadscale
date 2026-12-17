@@ -10,6 +10,8 @@
         D14C00000000000000000002 = {isa = PBXBuildFile; fileRef = D14C00000000000000000003; };
         D24A0000000000000000000C = {isa = PBXBuildFile; fileRef = D24A0000000000000000000D; };
         D13E00000000000000000001 = {isa = PBXBuildFile; fileRef = D13E00000000000000000002; };
+        D14000000000000000000001 = {isa = PBXBuildFile; fileRef = D14000000000000000000002; };
+        D13F00000000000000000001 = {isa = PBXBuildFile; fileRef = D13F00000000000000000002; };
         D90F00000000000000000001 = {isa = PBXBuildFile; fileRef = D90F00000000000000000002; };
         D24A00000000000000000001 = {isa = PBXBuildFile; fileRef = D24A00000000000000000004; };
         D24A00000000000000000002 = {isa = PBXBuildFile; fileRef = D24A00000000000000000004; };
@@ -65,6 +67,8 @@
         D24A0000000000000000000B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VPNStartup.swift; sourceTree = "<group>"; };
         D24A0000000000000000000D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientView.swift; sourceTree = "<group>"; };
         D13E00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectory.swift; sourceTree = "<group>"; };
+        D14000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteListEditor.swift; sourceTree = "<group>"; };
+        D13F00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteCatalog.swift; sourceTree = "<group>"; };
         D90F00000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaildropView.swift; sourceTree = "<group>"; };
         D24A00000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSetupView.swift; sourceTree = "<group>"; };
 		BC1178D3109249C08604C201 /* IPhoneExtras.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPhoneExtras.swift; sourceTree = "<group>"; };
@@ -108,7 +112,7 @@
 
 /* Begin PBXGroup section */
 		2B72EE4931F2D3F87575B590 /* Main group */ = { isa = PBXGroup; children = ( D11C00DE0000000000000021 /* Shared */, D11C00DE0000000000000022 /* Widgets */, D11C00DE0000000000000023 /* Frameworks */, 20670D0236A10C457D64BB78 /* Host */, 461A4B32786F885D448EEB3F /* PacketTunnel */, FF26EDE8A6EFA143A5FC5111 /* libheadtotail.a */, 0C0B6ED474172EB7F407C358 /* Products */, ); sourceTree = "<group>"; };
-		20670D0236A10C457D64BB78 /* Host */ = { isa = PBXGroup; children = ( D11C00DE0000000000000015 /* ZHSActivityController.swift */, D24A0000000000000000000D, D13E00000000000000000002, D90F00000000000000000002, D24A00000000000000000005, F17E00000000000000000003, 32F31DE6FA54481A8FDD6B11 /* AdminViews.swift */, BC1178D3109249C08604C201 /* IPhoneExtras.swift */, D8E69AE4194F4807969926B5 /* AdminStore.swift */, 61B897D693F8436AA6D63B1C /* AdminCredentials.swift */, FC25FDD6B20541C294A3EA82 /* HeadscaleAdminAPI.swift */, A67676767676767676767676 /* ConnectivityProbe.swift */, 1B8C64EB6AF6B43A76C8661B /* HeadToTailApp.swift */, CC110011CC110011CC110011 /* Assets.xcassets */, 7AFE405C16B7A76FDF4AC405 /* Info.plist */, 6107F72F4D52C1A110F457F2 /* HeadToTail.entitlements */, ); path = "Host"; sourceTree = "<group>"; };
+		20670D0236A10C457D64BB78 /* Host */ = { isa = PBXGroup; children = ( D11C00DE0000000000000015 /* ZHSActivityController.swift */, D24A0000000000000000000D, D13E00000000000000000002, D14000000000000000000002, D13F00000000000000000002, D90F00000000000000000002, D24A00000000000000000005, F17E00000000000000000003, 32F31DE6FA54481A8FDD6B11 /* AdminViews.swift */, BC1178D3109249C08604C201 /* IPhoneExtras.swift */, D8E69AE4194F4807969926B5 /* AdminStore.swift */, 61B897D693F8436AA6D63B1C /* AdminCredentials.swift */, FC25FDD6B20541C294A3EA82 /* HeadscaleAdminAPI.swift */, A67676767676767676767676 /* ConnectivityProbe.swift */, 1B8C64EB6AF6B43A76C8661B /* HeadToTailApp.swift */, CC110011CC110011CC110011 /* Assets.xcassets */, 7AFE405C16B7A76FDF4AC405 /* Info.plist */, 6107F72F4D52C1A110F457F2 /* HeadToTail.entitlements */, ); path = "Host"; sourceTree = "<group>"; };
 		461A4B32786F885D448EEB3F /* PacketTunnel */ = { isa = PBXGroup; children = ( D24A00000000000000000004, D24A00000000000000000008, D24A0000000000000000000B, D10000000000000000000002 /* RecoveryPolicy.swift */, A45454545454545454545454 /* TunnelNetworkSettings.swift */, A23232323232323232323232 /* ExitNodePolicy.swift */, 5193B937495FA05C34505DE3 /* PacketTunnelProvider.swift */, 1A78A0C787A7B52DAD6481D6 /* GoBridge.h */, 70DED5111C62076D2413EE81 /* Info.plist */, 00024C75E2CFB428BD3882BA /* PacketTunnel.entitlements */, ); path = "PacketTunnel"; sourceTree = "<group>"; };
 		0C0B6ED474172EB7F407C358 /* Products */ = { isa = PBXGroup; children = ( D11C00DE0000000000000018 /* ZHeadscaleWidgets.appex */, 83AF78F8D2C45A4766C04059 /* HeadToTail.app */, 7373AE56B4FAA3E2F9F51511 /* PacketTunnel.appex */, ); name = "Products"; sourceTree = "<group>"; };
 		D11C00DE0000000000000021 /* Shared */ = { isa = PBXGroup; children = ( D11C00DE0000000000000014 /* ZHSWidgetState.swift */, D14C00000000000000000003, ); path = Shared; sourceTree = "<group>"; };
@@ -137,7 +141,7 @@
 
 
 /* Begin PBXSourcesBuildPhase section */
-		DA58C7B47ABB77871CAD6CFF /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000A /* ZHSWidgetState.swift in Sources */, D14C00000000000000000001, D11C00DE000000000000000D /* ZHSActivityController.swift in Sources */, D24A0000000000000000000C, D13E00000000000000000001, D90F00000000000000000001, D24A00000000000000000001, D24A00000000000000000003, D24A00000000000000000006, D24A00000000000000000009, F17E00000000000000000001, F17E00000000000000000002, C046A4B36D94444FB4F4C47F /* AdminCredentials.swift in Sources */, E42137A4C8494238B9C76553 /* AdminStore.swift in Sources */, 97773C49C7E74C1BAA0D84C4 /* AdminViews.swift in Sources */, BC1178D3109249C08604C200 /* IPhoneExtras.swift in Sources */, 7BB1863E68594FE697C90BA9 /* HeadscaleAdminAPI.swift in Sources */, A56565656565656565656565 /* ConnectivityProbe.swift in Sources */, B97B64EF424C96AE8FC3B42C /* HeadToTailApp.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		DA58C7B47ABB77871CAD6CFF /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000A /* ZHSWidgetState.swift in Sources */, D14C00000000000000000001, D11C00DE000000000000000D /* ZHSActivityController.swift in Sources */, D24A0000000000000000000C, D13E00000000000000000001, D14000000000000000000001, D13F00000000000000000001, D90F00000000000000000001, D24A00000000000000000001, D24A00000000000000000003, D24A00000000000000000006, D24A00000000000000000009, F17E00000000000000000001, F17E00000000000000000002, C046A4B36D94444FB4F4C47F /* AdminCredentials.swift in Sources */, E42137A4C8494238B9C76553 /* AdminStore.swift in Sources */, 97773C49C7E74C1BAA0D84C4 /* AdminViews.swift in Sources */, BC1178D3109249C08604C200 /* IPhoneExtras.swift in Sources */, 7BB1863E68594FE697C90BA9 /* HeadscaleAdminAPI.swift in Sources */, A56565656565656565656565 /* ConnectivityProbe.swift in Sources */, B97B64EF424C96AE8FC3B42C /* HeadToTailApp.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		6D0D20F21994442639EEEB73 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000B /* ZHSWidgetState.swift in Sources */, D24A00000000000000000002, D24A00000000000000000007, D24A0000000000000000000A, D10000000000000000000001 /* RecoveryPolicy.swift in Sources */, A34343434343434343434343 /* TunnelNetworkSettings.swift in Sources */, A12121212121212121212121 /* ExitNodePolicy.swift in Sources */, 7707ACCD96D7C13162CE54D3 /* PacketTunnelProvider.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		D11C00DE0000000000000026 /* Sources */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( D11C00DE000000000000000E /* ZHeadscaleWidgets.swift in Sources */, D11C00DE000000000000000C /* ZHSWidgetState.swift in Sources */, D14C00000000000000000002, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
@@ -181,8 +185,8 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
-				CURRENT_PROJECT_VERSION = 33;
-				MARKETING_VERSION = 0.20.0;
+				CURRENT_PROJECT_VERSION = 34;
+				MARKETING_VERSION = 0.21.0;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTED_PLATFORMS = "iphoneos";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -199,8 +203,8 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
-				CURRENT_PROJECT_VERSION = 33;
-				MARKETING_VERSION = 0.20.0;
+				CURRENT_PROJECT_VERSION = 34;
+				MARKETING_VERSION = 0.21.0;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTED_PLATFORMS = "iphoneos";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -217,8 +221,8 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
-				CURRENT_PROJECT_VERSION = 33;
-				MARKETING_VERSION = 0.20.0;
+				CURRENT_PROJECT_VERSION = 34;
+				MARKETING_VERSION = 0.21.0;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTED_PLATFORMS = "iphoneos";
 				SWIFT_OBJC_BRIDGING_HEADER = "PacketTunnel/GoBridge.h";
@@ -239,8 +243,8 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
-				CURRENT_PROJECT_VERSION = 33;
-				MARKETING_VERSION = 0.20.0;
+				CURRENT_PROJECT_VERSION = 34;
+				MARKETING_VERSION = 0.21.0;
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTED_PLATFORMS = "iphoneos";
 				SWIFT_OBJC_BRIDGING_HEADER = "PacketTunnel/GoBridge.h";
@@ -254,14 +258,14 @@
 			}; name = "Release"; };
 		D11C00DE0000000000000028 /* Debug (widgets) */ = { isa = XCBuildConfiguration; buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = "dwarf";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Widgets/Info.plist";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ZHS_WIDGET";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
 				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
-				MARKETING_VERSION = 0.20.0;
+				MARKETING_VERSION = 0.21.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).ZHeadscaleWidgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -274,14 +278,14 @@
 			}; name = "Debug"; };
 		D11C00DE0000000000000029 /* Release (widgets) */ = { isa = XCBuildConfiguration; buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CURRENT_PROJECT_VERSION = 33;
+				CURRENT_PROJECT_VERSION = 34;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Widgets/Info.plist";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) ZHS_WIDGET";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.2.1;
 				LD_RUNPATH_SEARCH_PATHS = ( "$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
-				MARKETING_VERSION = 0.20.0;
+				MARKETING_VERSION = 0.21.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(H2T_BUNDLE_ID).ZHeadscaleWidgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

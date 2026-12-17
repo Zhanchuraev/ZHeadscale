@@ -86,7 +86,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             text = [lan, external].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let warning = accepting && incomingNeedsRefresh ? "Не удалось обновить список маршрутов. Повторю автоматически." : ""
-        let parts = [accepting && gatewayMessage == "Выключено" ? "" : gatewayMessage, text, warning]
+        let limit = accepting && appliedIncoming.count >= H2TWiFiRoutes.maximumIncoming
+            ? "Достигнут предел приёма 1024 маршрутов. Локальные сети имеют приоритет." : ""
+        let parts = [accepting && gatewayMessage == "Выключено" ? "" : gatewayMessage, text, warning, limit]
         preferences.set(parts.filter { !$0.isEmpty }.joined(separator: " · "), forKey: "wifiGatewayStatus")
     }
 
@@ -610,9 +612,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 if phase != .failed, !request.publicRoutes.isEmpty {
                     let networks = reply["publicRoutes"] as? String ?? ""
                     let unavailable = reply["publicUnavailable"] as? Bool == true || networks.isEmpty
-                    let info = unavailable
+                    var info = unavailable
                         ? (reply["error"] as? String ?? "Не удалось подтвердить публичные маршруты") + ". Повторю автоматически."
-                        : "Объявлены маршруты: " + networks
+                        : "Объявлено внешних маршрутов IPv4: \(networks.split(separator: ",").count)"
+                    if let count = reply["publicMissingCount"] as? Int, count > 0 {
+                        let names = reply["publicMissing"] as? [String] ?? []
+                        info += ". Без ответа DNS: \(count) · " + names.joined(separator: ", ") + (count > names.count ? "…" : "")
+                    }
                     if phase == .disabled {
                         phase = unavailable ? .waiting : .advertising
                         status = info

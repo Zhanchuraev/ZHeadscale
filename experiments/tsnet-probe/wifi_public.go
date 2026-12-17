@@ -11,8 +11,16 @@ import (
 	"time"
 )
 
-const maxPublicEntries = 64
-const maxIncomingRoutes = 256
+const (
+	maxPublicEntries   = 1024
+	maxPublishedRoutes = 256 // includes advertised LAN prefixes
+	maxIncomingRoutes  = 1024
+	minSiteBits        = 14
+)
+
+var privateRanges = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
+}
 
 // Private LANs are still valid for the separate, explicitly selected LAN
 // publisher and for receiving subnet routes. A public entry may never cover one.
@@ -36,7 +44,7 @@ func intersects(p netip.Prefix, blocked []netip.Prefix) bool {
 }
 
 func publicIPv4(p netip.Prefix, blocked []netip.Prefix) bool {
-	return p.Addr().Is4() && p.Bits() >= 24 && p == p.Masked() && !p.Addr().IsPrivate() &&
+	return p.Addr().Is4() && p.Bits() >= minSiteBits && p == p.Masked() && !intersects(p, privateRanges) &&
 		!intersects(p, specialNetworks) && !intersects(p, blocked)
 }
 
@@ -105,24 +113,34 @@ func exactPublicDomain(s string) string {
 
 type publicLookup func(context.Context, string) ([]netip.Addr, error)
 
-func resolvePublicRoutes(ctx context.Context, value string, blocked []netip.Prefix, available int, lookup publicLookup) ([]netip.Prefix, error) {
+// Resolve only selected exact names. Empty DNS answers may be skipped, but
+// malformed entries, blocked destinations and over-budget sets fail as a unit.
+func resolvePublicRoutes(ctx context.Context, value string, blocked []netip.Prefix, available int, lookup publicLookup) ([]netip.Prefix, []string, error) {
 	if strings.TrimSpace(value) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if len(value) > maxPublicEntries*256 || strings.Count(value, ",") >= maxPublicEntries {
-		return nil, errors.New("Укажите не более 64 адресов, сетей или доменов")
+		return nil, nil, errors.New("Включите до 1024 адресов, сетей или доменов")
 	}
-	var prefixes []netip.Prefix
+	available = min(available, maxPublishedRoutes)
 	var names []string
+	unique := make(map[string]bool)
+	var prefixes []netip.Prefix
 	add := func(p netip.Prefix) error {
 		if !publicIPv4(p, blocked) {
-			return errors.New("Нужен публичный IPv4 или сеть /24–/32 без пересечений с локальными и служебными сетями")
+			return errors.New("Нужен публичный IPv4 или сеть /14–/32 без пересечений с локальными и служебными сетями")
 		}
-		if slices.Contains(prefixes, p) {
-			return nil
+		// Never fabricate a wider network. A previously supplied network
+		// covers a contained entry even if the host was entered first.
+		for _, other := range prefixes {
+			if other.Bits() <= p.Bits() && other.Contains(p.Addr()) {
+				return nil
+			}
 		}
-		if len(prefixes) >= available {
-			return errors.New("Получилось больше 64 маршрутов с учётом локальной сети")
+		if p.Bits() < 32 {
+			prefixes = slices.DeleteFunc(prefixes, func(other netip.Prefix) bool {
+				return other.Bits() > p.Bits() && p.Contains(other.Addr())
+			})
 		}
 		prefixes = append(prefixes, p)
 		return nil
@@ -131,61 +149,81 @@ func resolvePublicRoutes(ctx context.Context, value string, blocked []netip.Pref
 		item := strings.TrimSpace(raw)
 		if ip, err := netip.ParseAddr(item); err == nil {
 			if err := add(netip.PrefixFrom(ip, ip.BitLen())); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		} else if p, err := netip.ParsePrefix(item); err == nil {
 			if err := add(p); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		} else if name := exactPublicDomain(item); name != "" {
-			if !slices.Contains(names, name) {
+			if !unique[name] {
 				names = append(names, name)
+				unique[name] = true
 			}
 		} else {
-			return nil, errors.New("Введите публичный IPv4, сеть /24–/32 или точное имя сайта без маски, порта и пути")
+			return nil, nil, errors.New("Введите публичный IPv4, сеть /14–/32 или точное имя сайта без маски, порта и пути")
 		}
 	}
+	limit := errors.New("Получилось больше 256 маршрутов с учётом локальных сетей. Отключите часть списков")
+	if len(prefixes) > available {
+		return nil, nil, limit
+	}
+	var missing []string
 	if len(names) > 0 {
-		// Resolve only exact A records. A failed lookup or a mixed public/local
-		// answer invalidates the whole public batch, including previously cached IPs.
-		dns, cancel := context.WithTimeout(ctx, 4*time.Second)
+		dns, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		var wg sync.WaitGroup
 		results := make([][]netip.Addr, len(names))
-		workers := make(chan struct{}, 6)
-		for i, name := range names {
+		jobs := make(chan int, len(names))
+		for i := range names {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for range min(8, len(names)) {
 			wg.Go(func() {
-				select {
-				case workers <- struct{}{}:
-				case <-dns.Done():
-					return
+				for i := range jobs {
+					if dns.Err() != nil {
+						return
+					}
+					request, done := context.WithTimeout(dns, 3*time.Second)
+					ips, err := lookup(request, names[i]+".")
+					done()
+					if err == nil {
+						results[i] = ips
+					}
 				}
-				defer func() { <-workers }()
-				ips, err := lookup(dns, name+".")
-				if err != nil || len(ips) == 0 {
-					cancel()
-					return
-				}
-				results[i] = ips
 			})
 		}
 		wg.Wait()
 		if dns.Err() != nil {
-			return nil, errors.New("Не удалось определить все адреса сайтов в текущей сети")
+			return nil, nil, errors.New("Проверка DNS не завершилась. Попробуйте меньший список")
 		}
-		for _, ips := range results {
+		for i, ips := range results {
+			if len(ips) == 0 {
+				missing = append(missing, names[i])
+				continue
+			}
+			if len(ips) > 64 {
+				return nil, nil, errors.New("Слишком много адресов для одного домена")
+			}
 			for _, ip := range ips {
 				if err := add(netip.PrefixFrom(ip.Unmap(), 32)); err != nil {
-					return nil, err
+					return nil, nil, err
+				}
+				if len(prefixes) > available {
+					return nil, nil, limit
 				}
 			}
 		}
+		if len(prefixes) == 0 {
+			return nil, missing, errors.New("Не удалось определить IPv4 для выбранных доменов")
+		}
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	slices.SortFunc(prefixes, func(a, b netip.Prefix) int { return a.Compare(b) })
-	return prefixes, nil
+	return prefixes, missing, nil
 }
 
 func routeNames(routes []netip.Prefix) []string {
@@ -200,10 +238,10 @@ func incomingAllowed(p netip.Prefix, blocked []netip.Prefix) bool {
 	if !p.Addr().Is4() || p.Bits() <= 0 || p != p.Masked() || intersects(p, specialNetworks) || intersects(p, blocked) {
 		return false
 	}
-	// A public advertisement can only install narrow site routes. An RFC 1918
+	// A public route must pass the same checks as a local publication. An RFC 1918
 	// route must be entirely contained in one of the private address ranges.
 	if !p.Addr().IsPrivate() {
-		return p.Bits() >= 24
+		return publicIPv4(p, nil)
 	}
 	ip := p.Addr().As4()
 	return ip[0] == 10 && p.Bits() >= 8 || ip[0] == 172 && p.Bits() >= 12 || ip[0] == 192 && p.Bits() >= 16

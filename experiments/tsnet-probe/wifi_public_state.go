@@ -57,6 +57,7 @@ func (r *h2tRuntime) expirePublic(client *local.Client, previous *wifiGateway) {
 	}
 	fallback := *previous
 	fallback.public = nil
+	fallback.missing = nil
 	ctx, cancel := context.WithTimeout(r.ctx, 2*time.Second)
 	defer cancel()
 	if err := r.commitGateway(ctx, client, &fallback, ticket); err != nil {
@@ -91,7 +92,7 @@ func (r *h2tRuntime) configureGateway(ctx context.Context, client *local.Client,
 		} else {
 			g.locals = locals
 			blocked := slices.Concat(g.locals, g.subnets)
-			g.public, publicErr = resolvePublicRoutes(ctx, cmd.GatewayPublic, blocked, maxWiFiRoutes-len(g.subnets), lookup)
+			g.public, g.missing, publicErr = resolvePublicRoutes(ctx, cmd.GatewayPublic, blocked, maxPublishedRoutes-len(g.subnets), lookup)
 		}
 	}
 	ticket := &wifiGateway{}
@@ -178,6 +179,10 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 			if unique[p] || !incomingAllowed(p, blocked) {
 				continue
 			}
+			// Do not broaden grants saved by the old all-peers receive mode.
+			if legacy && !p.Addr().IsPrivate() && p.Bits() < 24 {
+				continue
+			}
 			if !legacy {
 				if p.Addr().IsPrivate() {
 					if !cmd.AcceptLAN {
@@ -196,7 +201,20 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 		}
 	}
 	slices.SortFunc(routes, func(a, b netip.Prefix) int { return a.Compare(b) })
-	return routeNames(routes[:min(len(routes), maxIncomingRoutes)])
+	if len(routes) > maxIncomingRoutes {
+		// New public routes must not push an accepted LAN out of the tunnel.
+		slices.SortStableFunc(routes, func(a, b netip.Prefix) int {
+			if a.Addr().IsPrivate() == b.Addr().IsPrivate() {
+				return 0
+			}
+			if a.Addr().IsPrivate() {
+				return -1
+			}
+			return 1
+		})
+		routes = routes[:maxIncomingRoutes]
+	}
+	return routeNames(routes)
 }
 
 func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cmd h2tCommand) ([]string, string, error) {
@@ -252,6 +270,9 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	}
 	if reply.PublicUnavailable {
 		reply.PublicRoutes = ""
+	} else if g := r.gateway.Load(); write && g != nil && reply.PublicRoutes != "" {
+		reply.PublicMissingCount = len(g.missing)
+		reply.PublicMissing = g.missing[:min(3, len(g.missing))]
 	}
 	reply.OK = true
 	return reply

@@ -144,15 +144,17 @@ type h2tCommand struct {
 	RouteOwnerID     string   `json:"routeOwnerID,omitempty"`
 }
 type h2tReply struct {
-	OK                bool           `json:"ok"`
-	Error             string         `json:"error,omitempty"`
-	Snapshot          h2tSnapshot    `json:"snapshot"`
-	FullTunnel        bool           `json:"fullTunnel"`
-	Ping              *h2tPingResult `json:"ping,omitempty"`
-	Health            *h2tHealth     `json:"health,omitempty"`
-	IncomingRoutes    []string       `json:"incomingRoutes"`
-	PublicRoutes      string         `json:"publicRoutes"`
-	PublicUnavailable bool           `json:"publicUnavailable,omitempty"`
+	OK                 bool           `json:"ok"`
+	Error              string         `json:"error,omitempty"`
+	Snapshot           h2tSnapshot    `json:"snapshot"`
+	FullTunnel         bool           `json:"fullTunnel"`
+	Ping               *h2tPingResult `json:"ping,omitempty"`
+	Health             *h2tHealth     `json:"health,omitempty"`
+	IncomingRoutes     []string       `json:"incomingRoutes"`
+	PublicRoutes       string         `json:"publicRoutes"`
+	PublicUnavailable  bool           `json:"publicUnavailable,omitempty"`
+	PublicMissingCount int            `json:"publicMissingCount,omitempty"`
+	PublicMissing      []string       `json:"publicMissing,omitempty"`
 }
 
 type h2tPingResult struct {
@@ -195,6 +197,9 @@ func H2TManageJSON(raw *C.char) *C.char {
 		return C.CString(string(data))
 	}
 	timeout := 8 * time.Second
+	if cmd.Action == "wifiGateway" && cmd.GatewayPublic != "" {
+		timeout = 22 * time.Second
+	}
 	if cmd.Action == "health" {
 		timeout = 16 * time.Second
 	}
