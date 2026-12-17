@@ -228,6 +228,9 @@ struct VPNConfigurationTests {
         let pool = H2TReceivePolicy.pool
         var limited = scoped
         limited.services = 7
+        precondition(H2TReceivePolicy.serviceNames(7) == "YouTube, Instagram, ChatGPT")
+        precondition(H2TReceivePolicy.serviceNames(5) == "YouTube, ChatGPT")
+        precondition(H2TReceivePolicy.serviceNames(0).isEmpty)
         precondition(limited.routes(confirmed: [pool, "8.8.8.8/32"], installed: [], local: [], jit: false) == [pool])
         precondition(limited.routes(confirmed: nil, installed: [pool], local: [], jit: false).isEmpty)
         precondition(limited.routes(confirmed: [pool], installed: [], local: ["10.253.241.0/24"], jit: false).isEmpty)

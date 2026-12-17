@@ -4,7 +4,7 @@
 
 [Скачать релиз](https://github.com/Zhanchuraev/ZHeadscale/releases) · [Подпись и настройка](docs/iphone-signing.ru.md) · [Панель для роутера](https://github.com/Zhanchuraev/TailscaleKeen)
 
-**Версия 0.18.0, сборка 30** · iOS и iPadOS от 27.2.1 · движок Tailscale 1.106.6.
+**Версия 0.18.1, сборка 31** · iOS и iPadOS от 27.2.1 · движок Tailscale 1.106.6.
 
 ## Установка
 

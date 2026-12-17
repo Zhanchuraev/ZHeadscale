@@ -84,8 +84,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else {
             let lan = currentReceive.lan ? "Локальных сетей: \(lanCount)" : ""
             let xkeen = !currentReceive.usesXKeen ? "" : (sites > 0 ? "Маршрутов XKeen: \(sites)" : "Ожидаю маршруты XKeen от выбранного устройства.")
-            let active = [(1,"YouTube"), (2,"Instagram"), (4,"ChatGPT")].compactMap { appliedServices & $0.0 == 0 ? nil : $0.1 }.joined(separator: ", ")
-            let selected = active.isEmpty ? "Сервисы XKeen недоступны. Проверьте доступ на роутере." : "Через XKeen: " + active
+            let active = H2TReceivePolicy.serviceNames(appliedServices)
+            let missing = H2TReceivePolicy.serviceNames(currentReceive.services & ~appliedServices)
+            let selected = active.isEmpty ? "Сервисы XKeen недоступны. Проверьте доступ на роутере." :
+                "Через XKeen: " + active + (missing.isEmpty ? "" : ". Нет доступа: " + missing)
             text = [lan, currentReceive.usesXKeen && currentReceive.services != 0 ? selected : xkeen].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let warning = accepting && incomingNeedsRefresh ? "Не удалось обновить список маршрутов. Повторю автоматически." : ""

@@ -137,6 +137,10 @@ struct H2TReceivePolicy: Equatable {
     var ownerID = ""
     var services = 0
     static let pool = "10.253.240.0/20"
+    static func serviceNames(_ mask: Int) -> String {
+        [(1, "YouTube"), (2, "Instagram"), (4, "ChatGPT")]
+            .compactMap { mask & $0.0 == 0 ? nil : $0.1 }.joined(separator: ", ")
+    }
 
     var usesXKeen: Bool { !sourceID.isEmpty && !ownerID.isEmpty && sourceID != ownerID }
     var enabled: Bool { legacyAll || lan || usesXKeen }

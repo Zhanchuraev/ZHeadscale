@@ -128,6 +128,9 @@ struct H2TSelectedRoutesView: View {
                 Section {
                     LabeledContent("Сервер", value: H2TServerAddress.displayName(server))
                     LabeledContent("Сохранено", value: saved.summary)
+                    if saved.acceptXKeen && saved.services != 0 {
+                        LabeledContent("Выбрано", value: H2TReceivePolicy.serviceNames(saved.services))
+                    }
                     if !vpn.profileError.isEmpty {
                         Text(vpn.profileError).foregroundStyle(.orange)
                     } else if vpn.running && !vpn.providerUnavailable && !vpn.wifiGatewayStatus.isEmpty {
@@ -178,6 +181,11 @@ struct H2TSelectedRoutesView: View {
         if draft.legacyAll { return "Сохраняется приём всех маршрутов по прежним правилам." }
         let lan = draft.acceptLAN ? "Приём LAN включён." : "Приём LAN выключен."
         guard draft.acceptXKeen else { return lan + " Приём XKeen выключен." }
+        if draft.services != 0 {
+            let router = selectedSource?.title ?? draft.sourceID
+            let names = H2TReceivePolicy.serviceNames(draft.services)
+            return lan + " Через \(router) пойдут только выбранные сервисы (\(names)). Прежний список публичных IP не используется. Остальные сайты открываются напрямую."
+        }
         return lan + " В профиле «\(vpn.appliedProfile)» все подходящие публичные IPv4 будут идти через \(selectedSource?.title ?? draft.sourceID)."
     }
 
@@ -211,7 +219,7 @@ struct H2TSelectedRoutesView: View {
                 if draft.scope == nil || draft.ownerID.isEmpty {
                     Text("Чтобы выбрать источник XKeen, подключитесь к VPN и дождитесь загрузки устройств.")
                 } else if draft.acceptXKeen && draft.services != 0 {
-                    Text("На роутере разрешите доступ этому устройству. Через XKeen пойдут выбранные домены и их поддомены. Остальные сайты открываются напрямую. Если роутер недоступен, используется обычное подключение. Собственный DNS в приложениях может обойти правила.")
+                    Text("На роутере разрешите доступ этому устройству. Через XKeen пойдут выбранные домены и их поддомены. Остальные сайты открываются напрямую. Если роутер недоступен, используется обычное подключение. Собственный DNS приложений может обойти правила. При недоступности имён узлов MagicDNS используйте IP.")
                 } else if draft.acceptXKeen {
                     Text("Для профиля «\(vpn.appliedProfile)» принимаются все разрешённые сервером публичные IPv4 от /24 до /32 выбранного узла, включая адреса других сайтов на том же IP. Конфигурация XKeen не копируется.")
                     Text("Устройство можно выбрать до публикации маршрутов. Если источник отключится, после проверки эти адреса снова будут открываться обычным способом.")
