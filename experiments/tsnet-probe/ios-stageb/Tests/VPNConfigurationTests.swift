@@ -225,6 +225,13 @@ struct VPNConfigurationTests {
         precondition(scoped.routes(confirmed: mixed, installed: [], local: ["1.1.1.0/24"], jit: true) == ["8.8.8.8/32"])
         precondition(scoped.routes(confirmed: nil, installed: mixed, local: [], jit: false).isEmpty)
         let localOnly = H2TReceivePolicy(lan: true)
+        let pool = H2TReceivePolicy.pool
+        var limited = scoped
+        limited.services = 7
+        precondition(limited.routes(confirmed: [pool, "8.8.8.8/32"], installed: [], local: [], jit: false) == [pool])
+        precondition(limited.routes(confirmed: nil, installed: [pool], local: [], jit: false).isEmpty)
+        precondition(limited.routes(confirmed: [pool], installed: [], local: ["10.253.241.0/24"], jit: false).isEmpty)
+        precondition(localOnly.routes(confirmed: [pool], installed: [], local: [], jit: false).isEmpty)
         precondition(localOnly.routes(confirmed: mixed, installed: [], local: [], jit: true) == ["192.168.1.0/24"])
         var combined = scoped
         combined.lan = true

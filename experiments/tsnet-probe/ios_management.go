@@ -141,6 +141,7 @@ type h2tCommand struct {
 	AcceptRoutes     bool   `json:"acceptRoutes,omitempty"`
 	AcceptLAN        bool   `json:"acceptLAN,omitempty"`
 	XKeenSourceID    string `json:"xkeenSourceID,omitempty"`
+	XKeenMask        int    `json:"xkeenMask,omitempty"`
 	XKeenOwnerID     string `json:"xkeenOwnerID,omitempty"`
 }
 type h2tReply struct {
@@ -150,6 +151,7 @@ type h2tReply struct {
 	FullTunnel        bool           `json:"fullTunnel"`
 	Ping              *h2tPingResult `json:"ping,omitempty"`
 	Health            *h2tHealth     `json:"health,omitempty"`
+	XKeenMask         int            `json:"xkeenMask,omitempty"`
 	IncomingRoutes    []string       `json:"incomingRoutes"`
 	PublicRoutes      string         `json:"publicRoutes"`
 	PublicUnavailable bool           `json:"publicUnavailable,omitempty"`

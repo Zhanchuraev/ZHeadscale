@@ -186,7 +186,7 @@ func TestScopedIncomingRoutes(t *testing.T) {
 		return &ipnstate.PeerStatus{ID: tailcfg.StableNodeID(id), HostName: "same-name", Online: true, InNetworkMap: true,
 			TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.17")}, PrimaryRoutes: &primary}
 	}
-	source := makePeer("chosen", "10.3.0.0/16", "8.8.8.0/24", "8.8.4.4/32", "9.9.9.9/32", "1.1.1.0/24", "8.0.0.0/16", "192.0.2.0/24", "100.64.0.1/32", "0.0.0.0/0", "::/0")
+	source := makePeer("chosen", xkeenPool, "10.3.0.0/16", "8.8.8.0/24", "8.8.4.4/32", "9.9.9.9/32", "1.1.1.0/24", "8.0.0.0/16", "192.0.2.0/24", "100.64.0.1/32", "0.0.0.0/0", "::/0")
 	other := makePeer("other", "192.168.33.0/24", "1.0.0.1/32")
 	st := &ipnstate.Status{BackendState: "Running", Self: makePeer("phone", "9.9.9.9/32"),
 		Peer: map[key.NodePublic]*ipnstate.PeerStatus{key.NewNode().Public(): source, key.NewNode().Public(): other}}
@@ -205,6 +205,13 @@ func TestScopedIncomingRoutes(t *testing.T) {
 		t.Fatal("XKeen without LAN must enable split route reception")
 	}
 	check(h2tCommand{})
+	domain := selected
+	domain.XKeenMask = 7
+	check(domain, "8.8.4.4/32", "8.8.8.0/24", xkeenPool)
+	conflict := key.NewNode().Public()
+	st.Peer[conflict] = makePeer("unrelated", "10.253.240.1/32")
+	check(domain, "8.8.4.4/32", "8.8.8.0/24")
+	delete(st.Peer, conflict)
 	check(selected, "8.8.4.4/32", "8.8.8.0/24")
 	check(h2tCommand{AcceptLAN: true}, "10.3.0.0/16", "192.168.33.0/24")
 	check(h2tCommand{XKeenOwnerID: "phone", XKeenSourceID: "phone"})

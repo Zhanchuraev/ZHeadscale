@@ -135,6 +135,8 @@ struct H2TReceivePolicy: Equatable {
     var lan = false
     var sourceID = ""
     var ownerID = ""
+    var services = 0
+    static let pool = "10.253.240.0/20"
 
     var usesXKeen: Bool { !sourceID.isEmpty && !ownerID.isEmpty && sourceID != ownerID }
     var enabled: Bool { legacyAll || lan || usesXKeen }
@@ -143,10 +145,12 @@ struct H2TReceivePolicy: Equatable {
         guard enabled else { return [] }
         if legacyAll {
             return H2TWiFiRoutes.reconcile(enabled: true, confirmed: confirmed, installed: installed,
-                                            excluding: local, jit: jit)
+                                            excluding: local, jit: jit).filter { $0 != Self.pool }
         }
         // Unknown status can retain LANs, never the previous source's sites.
         return H2TWiFiRoutes.incoming(confirmed ?? installed, excluding: local, jit: jit).filter { cidr in
+            if cidr == Self.pool { return confirmed != nil && usesXKeen && services & 7 != 0 }
+            if services & 7 != 0 && H2TWiFiRoutes.isPublicSite(cidr) { return false }
             if H2TWiFiRoutes.isPrivateLAN(cidr) { return lan }
             return usesXKeen && confirmed != nil && H2TWiFiRoutes.isPublicSite(cidr)
         }
@@ -214,7 +218,7 @@ struct H2TVPNPreferences: Codable, Equatable {
                 return H2TReceivePolicy(legacyAll: true)
             }
             return H2TReceivePolicy(lan: acceptLAN == true, sourceID: source?["source"] ?? "",
-                                    ownerID: source?["owner"] ?? "")
+                                    ownerID: source?["owner"] ?? "", services: (Int(source?["services"] ?? "") ?? 0) & 7)
         }
 
         // Changing a selected address or the receive flag must not pause a

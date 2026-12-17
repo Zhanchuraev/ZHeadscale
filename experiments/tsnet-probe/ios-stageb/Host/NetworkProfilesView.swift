@@ -10,6 +10,7 @@ struct H2TSelectedRoutes: Equatable {
     var legacyAll: Bool
     var acceptLAN: Bool
     var acceptXKeen: Bool
+    var services: Int
     var sourceID: String
     var sharePublic: Bool
     var publicRoutes: String
@@ -21,6 +22,7 @@ struct H2TSelectedRoutes: Equatable {
         legacyAll = policy.legacyAll
         acceptLAN = policy.lan || policy.legacyAll
         acceptXKeen = policy.usesXKeen && ownerID == policy.ownerID
+        services = acceptXKeen ? policy.services : 0
         sourceID = acceptXKeen ? policy.sourceID : ""
         sharePublic = values?["sharePublic"] as? Bool ?? false
         publicRoutes = values?["publicRoutes"] as? String ?? ""
@@ -188,7 +190,16 @@ struct H2TSelectedRoutesView: View {
                 Toggle("Принимать локальные сети (LAN)", isOn: $draft.acceptLAN)
                 Toggle("Принимать маршруты XKeen", isOn: $draft.acceptXKeen)
                     .disabled(draft.scope == nil || draft.ownerID.isEmpty)
-                if draft.acceptXKeen { sourcePicker }
+                if draft.acceptXKeen {
+                    sourcePicker
+                    Toggle("Только выбранные сервисы", isOn: Binding(
+                        get: { draft.services != 0 }, set: { draft.services = $0 ? 7 : 0 }))
+                    if draft.services != 0 {
+                        serviceToggle("YouTube", bit: 1)
+                        serviceToggle("Instagram", bit: 2)
+                        serviceToggle("ChatGPT", bit: 4)
+                    }
+                }
             }
         } header: {
             Text("Через другие устройства")
@@ -199,6 +210,8 @@ struct H2TSelectedRoutesView: View {
                 Text("LAN открывает доступ к частным подсетям других устройств. Для приёма только XKeen оставьте LAN выключенным.")
                 if draft.scope == nil || draft.ownerID.isEmpty {
                     Text("Чтобы выбрать источник XKeen, подключитесь к VPN и дождитесь загрузки устройств.")
+                } else if draft.acceptXKeen && draft.services != 0 {
+                    Text("На роутере разрешите доступ этому устройству. Через XKeen пойдут выбранные домены и их поддомены. Остальные сайты открываются напрямую. Если роутер недоступен, используется обычное подключение. Собственный DNS в приложениях может обойти правила.")
                 } else if draft.acceptXKeen {
                     Text("Для профиля «\(vpn.appliedProfile)» принимаются все разрешённые сервером публичные IPv4 от /24 до /32 выбранного узла, включая адреса других сайтов на том же IP. Конфигурация XKeen не копируется.")
                     Text("Устройство можно выбрать до публикации маршрутов. Если источник отключится, после проверки эти адреса снова будут открываться обычным способом.")
@@ -206,6 +219,12 @@ struct H2TSelectedRoutesView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func serviceToggle(_ label: String, bit: Int) -> some View {
+        Toggle(label, isOn: Binding(get: { draft.services & bit != 0 }, set: { enabled in
+            if enabled { draft.services |= bit } else if draft.services != bit { draft.services &= ~bit }
+        })).disabled(draft.services == bit)
     }
 
     @ViewBuilder private var sourcePicker: some View {

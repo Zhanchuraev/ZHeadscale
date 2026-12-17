@@ -48,7 +48,7 @@ def verify(path):
             sub = base + folder
             info = plistlib.loads(ipa.read(sub + "Info.plist"))
             require(info["CFBundleIdentifier"] == app_id + suffix, sub)
-            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.17.0", "29"), sub)
+            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.18.0", "30"), sub)
             require(info["MinimumOSVersion"] == "27.2.1", "Unexpected minimum OS")
             require("ZHeadscalePersonalServer" not in info, "Personal server preset")
             if point:

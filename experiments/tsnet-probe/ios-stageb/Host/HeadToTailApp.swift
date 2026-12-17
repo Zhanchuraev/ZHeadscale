@@ -1176,7 +1176,7 @@ final class H2TVPNController: ObservableObject {
                                 devices.contains(where: { !$0.selfDevice && $0.id == checked.sourceID }) else {
                             return "Источник недоступен. Обновите список устройств."
                         }
-                        entries[scope] = ["source": checked.sourceID, "owner": checked.ownerID]
+                        entries[scope] = ["source": checked.sourceID, "owner": checked.ownerID, "services": String(checked.services)]
                     } else if original.acceptXKeen {
                         entries.removeValue(forKey: scope)
                     }

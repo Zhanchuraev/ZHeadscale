@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -173,7 +174,11 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 			if unique[p] || !incomingAllowed(p, blocked) {
 				continue
 			}
-			if !legacy {
+			if p.String() == xkeenPool {
+				if source == "" || string(peer.ID) != source || cmd.XKeenMask&7 == 0 || intersects(p, competing) {
+					continue
+				}
+			} else if !legacy {
 				if p.Addr().IsPrivate() {
 					if !cmd.AcceptLAN {
 						continue
@@ -224,6 +229,45 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 	return routes, own, nil
 }
 
+const xkeenPool = "10.253.240.0/20"
+
+// Ask the selected node over the encrypted tailnet. Never import arbitrary
+// resolvers, networks or suffixes from the other end.
+func (r *h2tRuntime) verifiedSites(ctx context.Context, client *local.Client, cmd h2tCommand) int {
+	if r.server == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	st, err := client.Status(ctx)
+	if err != nil || st == nil || !slices.Contains(incomingFromPeers(st, nil, cmd), xkeenPool) {
+		return 0
+	}
+	for _, peer := range currentDevicePeers(st) {
+		if string(peer.ID) != cmd.XKeenSourceID {
+			continue
+		}
+		for _, ip := range peer.TailscaleIPs {
+			if !ip.Is4() || !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+				continue
+			}
+			conn, err := r.server.Dial(ctx, "tcp", ip.String()+":18531")
+			if err != nil {
+				return 0
+			}
+			defer conn.Close()
+			limit, _ := ctx.Deadline()
+			conn.SetDeadline(limit)
+			var reply [5]byte
+			if _, err = io.ReadFull(conn, reply[:]); err == nil && string(reply[:4]) == "TSK1" && ctx.Err() == nil {
+				return int(reply[4]) & cmd.XKeenMask & 7
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
 func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, cmd h2tCommand, lookup publicLookup) h2tReply {
 	reply := h2tReply{IncomingRoutes: []string{}}
 	write := cmd.Action == "wifiGateway"
@@ -241,6 +285,12 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	// a failed status read must not undo an acknowledged preferences write.
 	var err error
 	reply.IncomingRoutes, reply.PublicRoutes, err = r.gatewayRoutes(ctx, client, cmd)
+	if !write && err == nil && slices.Contains(reply.IncomingRoutes, xkeenPool) {
+		reply.XKeenMask = r.verifiedSites(ctx, client, cmd)
+		if reply.XKeenMask == 0 {
+			reply.IncomingRoutes = slices.DeleteFunc(reply.IncomingRoutes, func(route string) bool { return route == xkeenPool })
+		}
+	}
 	if err != nil && !write {
 		reply.Error = err.Error()
 		return reply

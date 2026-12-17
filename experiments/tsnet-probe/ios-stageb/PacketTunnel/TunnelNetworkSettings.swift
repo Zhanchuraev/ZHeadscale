@@ -36,7 +36,7 @@ struct H2TLocalJIT {
 }
 
 // Route and DNS configuration for split-tunnel and IPv4 exit-node modes.
-func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dnsDomains: [String], magicDNS: Bool, localJIT: Bool = false, allowLocalNetwork: Bool = false, localWiFiPrefix: String? = nil, useNetworkDNSInSplitTunnel: Bool = false, incomingRoutes: [String] = []) -> NEPacketTunnelNetworkSettings {
+func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dnsDomains: [String], magicDNS: Bool, localJIT: Bool = false, allowLocalNetwork: Bool = false, localWiFiPrefix: String? = nil, useNetworkDNSInSplitTunnel: Bool = false, incomingRoutes: [String] = [], serviceMask: Int = 0) -> NEPacketTunnelNetworkSettings {
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
     settings.mtu = 1280
     let addresses = localJIT ? [ipv4, H2TLocalJIT.interfaceAddress] : [ipv4]
@@ -84,6 +84,16 @@ func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dns
         let dns = NEDNSSettings(servers: servers)
         dns.matchDomains = [""]
         dns.searchDomains = dnsDomains
+        settings.dnsSettings = dns
+    } else if serviceMask & 7 != 0 && incomingRoutes.contains("10.253.240.0/20") &&
+        H2TWiFiRoutes.incoming(["10.253.240.0/20"], excluding: localWiFiPrefix.map { [$0] } ?? [], jit: localJIT).count == 1 {
+        var names: [String] = []
+        if serviceMask & 1 != 0 { names += ["youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "youtube-nocookie.com", "youtubei.googleapis.com", "youtube.googleapis.com", "yt3.ggpht.com", "youtube-ui.l.google.com"] }
+        if serviceMask & 2 != 0 { names += ["instagram.com", "cdninstagram.com", "ig.me", "instagram.net"] }
+        if serviceMask & 4 != 0 { names += ["chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com"] }
+        let dns = NEDNSSettings(servers: ["10.253.240.1"])
+        dns.matchDomains = names
+        dns.matchDomainsNoSearch = true
         settings.dnsSettings = dns
     } else if !useNetworkDNSInSplitTunnel && !dnsDomains.isEmpty && (magicDNS || !dnsServers.isEmpty) {
         let dns = NEDNSSettings(servers: magicDNS ? ["100.100.100.100"] : dnsServers)
