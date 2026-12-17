@@ -133,30 +133,22 @@ struct H2TLocalNetwork: Codable, Equatable, Identifiable {
 struct H2TReceivePolicy: Equatable {
     var legacyAll = false
     var lan = false
-    var sourceID = ""
+    var sourceIDs: [String] = []
     var ownerID = ""
-    var services = 0
-    static let pool = "10.253.240.0/20"
-    static func serviceNames(_ mask: Int) -> String {
-        [(1, "YouTube"), (2, "Instagram"), (4, "ChatGPT")]
-            .compactMap { mask & $0.0 == 0 ? nil : $0.1 }.joined(separator: ", ")
-    }
 
-    var usesXKeen: Bool { !sourceID.isEmpty && !ownerID.isEmpty && sourceID != ownerID }
-    var enabled: Bool { legacyAll || lan || usesXKeen }
+    var usesExternal: Bool { !sourceIDs.isEmpty && !ownerID.isEmpty && !sourceIDs.contains(ownerID) && !sourceIDs.contains("") && sourceIDs.count <= 64 }
+    var enabled: Bool { legacyAll || lan || usesExternal }
 
     func routes(confirmed: [String]?, installed: [String], local: [String], jit: Bool) -> [String] {
         guard enabled else { return [] }
         if legacyAll {
             return H2TWiFiRoutes.reconcile(enabled: true, confirmed: confirmed, installed: installed,
-                                            excluding: local, jit: jit).filter { $0 != Self.pool }
+                                            excluding: local, jit: jit)
         }
         // Unknown status can retain LANs, never the previous source's sites.
         return H2TWiFiRoutes.incoming(confirmed ?? installed, excluding: local, jit: jit).filter { cidr in
-            if cidr == Self.pool { return confirmed != nil && usesXKeen && services & 7 != 0 }
-            if services & 7 != 0 && H2TWiFiRoutes.isPublicSite(cidr) { return false }
             if H2TWiFiRoutes.isPrivateLAN(cidr) { return lan }
-            return usesXKeen && confirmed != nil && H2TWiFiRoutes.isPublicSite(cidr)
+            return usesExternal && confirmed != nil && H2TWiFiRoutes.isPublicSite(cidr)
         }
     }
 }
@@ -178,7 +170,7 @@ struct H2TVPNPreferences: Codable, Equatable {
         let exitPausedAt: Date?
         let acceptRoutes: Bool?
         let acceptLAN: Bool?
-        let xkeenSources: [String: [String: String]]?
+        let routeSources: [String: [String: [String]]]?
         let sharePublic: Bool?
         let publicRoutes: String?
 
@@ -194,7 +186,7 @@ struct H2TVPNPreferences: Codable, Equatable {
             independentExit = value["independentExit"] as? Bool
             acceptRoutes = value["acceptRoutes"] as? Bool
             acceptLAN = value["acceptLAN"] as? Bool
-            xkeenSources = value["xkeenSources"] as? [String: [String: String]]
+            routeSources = value["routeSources"] as? [String: [String: [String]]]
             sharePublic = value["sharePublic"] as? Bool
             publicRoutes = value["publicRoutes"] as? String
             exitPausedAt = exit ? nil : value["exitPausedAt"] as? Date
@@ -209,7 +201,7 @@ struct H2TVPNPreferences: Codable, Equatable {
             if let independentExit { data["independentExit"] = independentExit }
             if let acceptRoutes { data["acceptRoutes"] = acceptRoutes }
             if let acceptLAN { data["acceptLAN"] = acceptLAN }
-            if let xkeenSources { data["xkeenSources"] = xkeenSources }
+            if let routeSources { data["routeSources"] = routeSources }
             if let sharePublic { data["sharePublic"] = sharePublic }
             if let publicRoutes { data["publicRoutes"] = publicRoutes }
             if let exitPausedAt { data["exitPausedAt"] = exitPausedAt }
@@ -217,12 +209,12 @@ struct H2TVPNPreferences: Codable, Equatable {
         }
 
         func receivePolicy(scope: String?) -> H2TReceivePolicy {
-            let source = scope.flatMap { xkeenSources?[$0] }
-            if acceptRoutes == true && acceptLAN == nil && xkeenSources == nil {
+            let source = scope.flatMap { routeSources?[$0] }
+            if acceptRoutes == true && acceptLAN == nil && routeSources == nil {
                 return H2TReceivePolicy(legacyAll: true)
             }
-            return H2TReceivePolicy(lan: acceptLAN == true, sourceID: source?["source"] ?? "",
-                                    ownerID: source?["owner"] ?? "", services: (Int(source?["services"] ?? "") ?? 0) & 7)
+            return H2TReceivePolicy(lan: acceptLAN == true, sourceIDs: source?["peers"] ?? [],
+                                    ownerID: source?["owner"]?.first ?? "")
         }
 
         // Changing a selected address or the receive flag must not pause a

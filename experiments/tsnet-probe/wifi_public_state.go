@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -119,7 +118,7 @@ func (r *h2tRuntime) configureGateway(ctx context.Context, client *local.Client,
 }
 
 func (cmd h2tCommand) receivesRoutes() bool {
-	return cmd.AcceptRoutes || cmd.AcceptLAN || (cmd.XKeenSourceID != "" && cmd.XKeenOwnerID != "")
+	return cmd.AcceptRoutes || cmd.AcceptLAN || (len(cmd.RouteSources) > 0 && cmd.RouteOwnerID != "")
 }
 
 func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tCommand) []string {
@@ -128,33 +127,38 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 		return []string{}
 	}
 	// Legacy all-peers access is never a fallback for an incomplete selection.
-	legacy := cmd.AcceptRoutes && !cmd.AcceptLAN && cmd.XKeenSourceID == "" && cmd.XKeenOwnerID == ""
-	source := cmd.XKeenSourceID
-	if st.Self == nil || cmd.XKeenOwnerID == "" || cmd.XKeenOwnerID != string(st.Self.ID) || source == cmd.XKeenOwnerID {
-		source = ""
+	legacy := cmd.AcceptRoutes && !cmd.AcceptLAN && len(cmd.RouteSources) == 0 && cmd.RouteOwnerID == ""
+	// Bind opt-in to this registration. A duplicate or missing peer ID cannot
+	// inherit a grant. Losing one peer must not remove other working sources.
+	sources := map[string]int{}
+	if st.Self != nil && cmd.RouteOwnerID != "" && cmd.RouteOwnerID == string(st.Self.ID) && len(cmd.RouteSources) <= 64 {
+		for _, id := range cmd.RouteSources {
+			if id != "" && id != cmd.RouteOwnerID {
+				sources[id] = 0
+			}
+		}
 	}
-	var competing []netip.Prefix
-	if source != "" {
-		matches := 0
+	type claim struct {
+		id     string
+		prefix netip.Prefix
+	}
+	var claims []claim
+	if len(sources) > 0 {
 		for _, peer := range st.Peer {
 			if !currentDevicePeer(peer) {
 				continue
 			}
-			if string(peer.ID) == source {
-				matches++
-				continue
+			id := string(peer.ID)
+			if _, ok := sources[id]; ok {
+				sources[id]++
 			}
-			if peer.PrimaryRoutes == nil {
-				continue
-			}
-			for _, other := range peer.PrimaryRoutes.All() {
-				if other.Addr().Is4() && other.Bits() > 0 {
-					competing = append(competing, other)
+			if peer.PrimaryRoutes != nil {
+				for _, other := range peer.PrimaryRoutes.All() {
+					if other.Addr().Is4() && other.Bits() > 0 {
+						claims = append(claims, claim{id, other})
+					}
 				}
 			}
-		}
-		if matches != 1 {
-			source = ""
 		}
 	}
 	if st.Self != nil && st.Self.PrimaryRoutes != nil {
@@ -174,17 +178,13 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 			if unique[p] || !incomingAllowed(p, blocked) {
 				continue
 			}
-			if p.String() == xkeenPool {
-				if source == "" || string(peer.ID) != source || cmd.XKeenMask&7 == 0 || intersects(p, competing) {
-					continue
-				}
-			} else if !legacy {
+			if !legacy {
 				if p.Addr().IsPrivate() {
 					if !cmd.AcceptLAN {
 						continue
 					}
-				} else if source == "" || string(peer.ID) != source || slices.ContainsFunc(competing, func(other netip.Prefix) bool {
-					return other.Bits() >= p.Bits() && other.Overlaps(p)
+				} else if sources[string(peer.ID)] != 1 || slices.ContainsFunc(claims, func(other claim) bool {
+					return other.id != string(peer.ID) && other.prefix.Overlaps(p)
 				}) {
 					// Never install a site prefix if a different peer could
 					// capture some of its traffic via a more specific route.
@@ -229,45 +229,6 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 	return routes, own, nil
 }
 
-const xkeenPool = "10.253.240.0/20"
-
-// Ask the selected node over the encrypted tailnet. Never import arbitrary
-// resolvers, networks or suffixes from the other end.
-func (r *h2tRuntime) verifiedSites(ctx context.Context, client *local.Client, cmd h2tCommand) int {
-	if r.server == nil {
-		return 0
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	st, err := client.Status(ctx)
-	if err != nil || st == nil || !slices.Contains(incomingFromPeers(st, nil, cmd), xkeenPool) {
-		return 0
-	}
-	for _, peer := range currentDevicePeers(st) {
-		if string(peer.ID) != cmd.XKeenSourceID {
-			continue
-		}
-		for _, ip := range peer.TailscaleIPs {
-			if !ip.Is4() || !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
-				continue
-			}
-			conn, err := r.server.Dial(ctx, "tcp", ip.String()+":18531")
-			if err != nil {
-				return 0
-			}
-			defer conn.Close()
-			limit, _ := ctx.Deadline()
-			conn.SetDeadline(limit)
-			var reply [5]byte
-			if _, err = io.ReadFull(conn, reply[:]); err == nil && string(reply[:4]) == "TSK1" && ctx.Err() == nil {
-				return int(reply[4]) & cmd.XKeenMask & 7
-			}
-			return 0
-		}
-	}
-	return 0
-}
-
 func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, cmd h2tCommand, lookup publicLookup) h2tReply {
 	reply := h2tReply{IncomingRoutes: []string{}}
 	write := cmd.Action == "wifiGateway"
@@ -285,12 +246,6 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	// a failed status read must not undo an acknowledged preferences write.
 	var err error
 	reply.IncomingRoutes, reply.PublicRoutes, err = r.gatewayRoutes(ctx, client, cmd)
-	if !write && err == nil && slices.Contains(reply.IncomingRoutes, xkeenPool) {
-		reply.XKeenMask = r.verifiedSites(ctx, client, cmd)
-		if reply.XKeenMask == 0 {
-			reply.IncomingRoutes = slices.DeleteFunc(reply.IncomingRoutes, func(route string) bool { return route == xkeenPool })
-		}
-	}
 	if err != nil && !write {
 		reply.Error = err.Error()
 		return reply

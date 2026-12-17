@@ -120,7 +120,7 @@ def verify_bundle(ipa, folder, executable, suffix, principal, required):
     info = plistlib.loads(ipa.read(str(info_path)))
     if (info["CFBundleIdentifier"] != APP_ID + suffix or info["CFBundleExecutable"] != executable or
             "H2TAppGroup" in info or info["MinimumOSVersion"] != "27.2.1" or
-            info["CFBundleShortVersionString"] != "0.18.1" or info["CFBundleVersion"] != "31" or
+            info["CFBundleShortVersionString"] != "0.19.0" or info["CFBundleVersion"] != "32" or
             info["CFBundleDevelopmentRegion"] != "ru"):
         raise ValueError(f"Bundle metadata does not match {folder}")
     if suffix == ".ZHeadscaleWidgets":

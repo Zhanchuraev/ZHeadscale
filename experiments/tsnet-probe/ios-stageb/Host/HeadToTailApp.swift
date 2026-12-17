@@ -1143,7 +1143,7 @@ final class H2TVPNController: ObservableObject {
         let routes = selectedRoutes
         if !profileError.isEmpty { return "Проверьте" }
         if !routes.receives && !routes.sharePublic {
-            if routes.scope == nil && wifiGatewaySettings?["xkeenSources"] != nil {
+            if routes.scope == nil && wifiGatewaySettings?["routeSources"] != nil {
                 return running ? "Проверка…" : "Сохранено"
             }
             return "Выкл."
@@ -1170,18 +1170,18 @@ final class H2TVPNController: ObservableObject {
             if !checked.legacyAll {
                 values["acceptLAN"] = checked.acceptLAN
                 if let scope = checked.scope {
-                    var entries = values["xkeenSources"] as? [String: [String: String]] ?? [:]
-                    if checked.acceptXKeen {
-                        guard (original.acceptXKeen && original.sourceID == checked.sourceID) ||
-                                devices.contains(where: { !$0.selfDevice && $0.id == checked.sourceID }) else {
+                    var entries = values["routeSources"] as? [String: [String: [String]]] ?? [:]
+                    if checked.acceptExternal {
+                        let available = Set(devices.filter { !$0.selfDevice }.map(\.id)).union(original.sourceIDs)
+                        guard checked.sourceIDs.isSubset(of: available) else {
                             return "Источник недоступен. Обновите список устройств."
                         }
-                        entries[scope] = ["source": checked.sourceID, "owner": checked.ownerID, "services": String(checked.services)]
-                    } else if original.acceptXKeen {
+                        entries[scope] = ["peers": checked.sourceIDs.sorted(), "owner": [checked.ownerID]]
+                    } else if original.acceptExternal {
                         entries.removeValue(forKey: scope)
                     }
-                    if entries.isEmpty { values.removeValue(forKey: "xkeenSources") }
-                    else { values["xkeenSources"] = entries }
+                    if entries.isEmpty { values.removeValue(forKey: "routeSources") }
+                    else { values["routeSources"] = entries }
                 }
             }
             values["sharePublic"] = checked.sharePublic

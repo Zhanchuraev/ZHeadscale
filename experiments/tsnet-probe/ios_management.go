@@ -131,18 +131,17 @@ func (r *h2tRuntime) managementSnapshot(ctx context.Context) h2tSnapshot {
 
 type h2tCommand struct {
 	taildropFields
-	Action           string `json:"action"`
-	Value            string `json:"value"`
-	ExitID           string `json:"exitID,omitempty"`
-	GatewayExit      bool   `json:"gatewayExit,omitempty"`
-	GatewayLAN       string `json:"gatewayLAN,omitempty"`
-	GatewayPublic    string `json:"gatewayPublic,omitempty"`
-	GatewayInterface string `json:"gatewayInterface,omitempty"`
-	AcceptRoutes     bool   `json:"acceptRoutes,omitempty"`
-	AcceptLAN        bool   `json:"acceptLAN,omitempty"`
-	XKeenSourceID    string `json:"xkeenSourceID,omitempty"`
-	XKeenMask        int    `json:"xkeenMask,omitempty"`
-	XKeenOwnerID     string `json:"xkeenOwnerID,omitempty"`
+	Action           string   `json:"action"`
+	Value            string   `json:"value"`
+	ExitID           string   `json:"exitID,omitempty"`
+	GatewayExit      bool     `json:"gatewayExit,omitempty"`
+	GatewayLAN       string   `json:"gatewayLAN,omitempty"`
+	GatewayPublic    string   `json:"gatewayPublic,omitempty"`
+	GatewayInterface string   `json:"gatewayInterface,omitempty"`
+	AcceptRoutes     bool     `json:"acceptRoutes,omitempty"`
+	AcceptLAN        bool     `json:"acceptLAN,omitempty"`
+	RouteSources     []string `json:"routeSources,omitempty"`
+	RouteOwnerID     string   `json:"routeOwnerID,omitempty"`
 }
 type h2tReply struct {
 	OK                bool           `json:"ok"`
@@ -151,7 +150,6 @@ type h2tReply struct {
 	FullTunnel        bool           `json:"fullTunnel"`
 	Ping              *h2tPingResult `json:"ping,omitempty"`
 	Health            *h2tHealth     `json:"health,omitempty"`
-	XKeenMask         int            `json:"xkeenMask,omitempty"`
 	IncomingRoutes    []string       `json:"incomingRoutes"`
 	PublicRoutes      string         `json:"publicRoutes"`
 	PublicUnavailable bool           `json:"publicUnavailable,omitempty"`

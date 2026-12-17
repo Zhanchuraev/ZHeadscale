@@ -9,9 +9,8 @@ struct H2TSelectedRoutes: Equatable {
     let ownerID: String
     var legacyAll: Bool
     var acceptLAN: Bool
-    var acceptXKeen: Bool
-    var services: Int
-    var sourceID: String
+    var acceptExternal: Bool
+    var sourceIDs: Set<String>
     var sharePublic: Bool
     var publicRoutes: String
 
@@ -21,14 +20,13 @@ struct H2TSelectedRoutes: Equatable {
         let policy = H2TVPNPreferences.WiFiGateway(values ?? [:]).receivePolicy(scope: scope)
         legacyAll = policy.legacyAll
         acceptLAN = policy.lan || policy.legacyAll
-        acceptXKeen = policy.usesXKeen && ownerID == policy.ownerID
-        services = acceptXKeen ? policy.services : 0
-        sourceID = acceptXKeen ? policy.sourceID : ""
+        acceptExternal = policy.usesExternal && ownerID == policy.ownerID
+        sourceIDs = acceptExternal ? Set(policy.sourceIDs) : []
         sharePublic = values?["sharePublic"] as? Bool ?? false
         publicRoutes = values?["publicRoutes"] as? String ?? ""
     }
 
-    var receives: Bool { legacyAll || acceptLAN || acceptXKeen }
+    var receives: Bool { legacyAll || acceptLAN || acceptExternal }
     var summary: String {
         switch (receives, sharePublic) {
         case (true, true): return "Приём и раздача"
@@ -61,9 +59,9 @@ struct H2TSelectedRoutes: Equatable {
     }
 
     func checked() throws -> Self {
-        if !legacyAll && acceptXKeen {
-            guard scope != nil, !ownerID.isEmpty, !sourceID.isEmpty, sourceID != ownerID else {
-                throw H2TProfileUIError("Подключитесь к VPN и выберите источник маршрутов XKeen.")
+        if !legacyAll && acceptExternal {
+            guard scope != nil, !ownerID.isEmpty, !sourceIDs.isEmpty, sourceIDs.count <= 64, !sourceIDs.contains(ownerID), !sourceIDs.contains("") else {
+                throw H2TProfileUIError("Подключитесь к VPN и выберите от 1 до 64 источников внешних маршрутов.")
             }
         }
         guard publicRoutes.utf8.count <= 8192 else { throw H2TProfileUIError("Список слишком длинный.") }
@@ -128,9 +126,6 @@ struct H2TSelectedRoutesView: View {
                 Section {
                     LabeledContent("Сервер", value: H2TServerAddress.displayName(server))
                     LabeledContent("Сохранено", value: saved.summary)
-                    if saved.acceptXKeen && saved.services != 0 {
-                        LabeledContent("Выбрано", value: H2TReceivePolicy.serviceNames(saved.services))
-                    }
                     if !vpn.profileError.isEmpty {
                         Text(vpn.profileError).foregroundStyle(.orange)
                     } else if vpn.running && !vpn.providerUnavailable && !vpn.wifiGatewayStatus.isEmpty {
@@ -175,89 +170,70 @@ struct H2TSelectedRoutesView: View {
         vpn.devices.filter { !$0.selfDevice && !$0.id.isEmpty && $0.id != draft.ownerID }
     }
 
-    private var selectedSource: H2TDevice? { sources.first { $0.id == draft.sourceID } }
-
     private var receiveSummary: String {
-        if draft.legacyAll { return "Сохраняется приём всех маршрутов по прежним правилам." }
+        if draft.legacyAll { return "Сохраняется прежний приём всех маршрутов." }
         let lan = draft.acceptLAN ? "Приём LAN включён." : "Приём LAN выключен."
-        guard draft.acceptXKeen else { return lan + " Приём XKeen выключен." }
-        if draft.services != 0 {
-            let router = selectedSource?.title ?? draft.sourceID
-            let names = H2TReceivePolicy.serviceNames(draft.services)
-            return lan + " Через \(router) пойдут только выбранные сервисы (\(names)). Прежний список публичных IP не используется. Остальные сайты открываются напрямую."
-        }
-        return lan + " В профиле «\(vpn.appliedProfile)» все подходящие публичные IPv4 будут идти через \(selectedSource?.title ?? draft.sourceID)."
+        guard draft.acceptExternal else { return lan + " Внешние маршруты не принимаются." }
+        let names = sources.filter { draft.sourceIDs.contains($0.id) }.map(\.title)
+        return lan + " Источники внешних маршрутов: " + names.joined(separator: ", ") + "."
+    }
+
+    private func selection(_ id: String) -> Binding<Bool> {
+        Binding(get: { draft.sourceIDs.contains(id) }, set: { on in
+            if on { draft.sourceIDs.insert(id) } else { draft.sourceIDs.remove(id) }
+        })
     }
 
     private var receive: some View {
         Section {
             if saved.legacyAll {
-                Toggle("Все маршруты (0.16.0)", isOn: $draft.legacyAll)
+                Toggle("Прежний приём всех маршрутов", isOn: $draft.legacyAll)
             }
             if !draft.legacyAll {
                 Toggle("Принимать локальные сети (LAN)", isOn: $draft.acceptLAN)
-                Toggle("Принимать маршруты XKeen", isOn: $draft.acceptXKeen)
+                Toggle("Принимать внешние маршруты", isOn: $draft.acceptExternal)
                     .disabled(draft.scope == nil || draft.ownerID.isEmpty)
-                if draft.acceptXKeen {
-                    sourcePicker
-                    Toggle("Только выбранные сервисы", isOn: Binding(
-                        get: { draft.services != 0 }, set: { draft.services = $0 ? 7 : 0 }))
-                    if draft.services != 0 {
-                        serviceToggle("YouTube", bit: 1)
-                        serviceToggle("Instagram", bit: 2)
-                        serviceToggle("ChatGPT", bit: 4)
+                if draft.acceptExternal {
+                    NavigationLink {
+                        Form {
+                            Section {
+                                ForEach(sources) { device in
+                                    Toggle(isOn: selection(device.id)) {
+                                        Text(device.title)
+                                        Text(device.address + (device.online ? "" : " · не в сети"))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                ForEach(draft.sourceIDs.subtracting(sources.map(\.id)).sorted(), id: \.self) { id in
+                                    Toggle("Недоступный узел · " + id, isOn: selection(id))
+                                }
+                                Button("Обновить список") { vpn.refreshDevices() }
+                            } footer: {
+                                Text("Выберите один или несколько источников. Если источник отключится, его адреса снова будут открываться обычным путём.")
+                            }
+                        }.navigationTitle("Источники")
+                    } label: {
+                        LabeledContent("Источники", value: draft.sourceIDs.isEmpty ? "Выбрать" : String(draft.sourceIDs.count))
                     }
                 }
             }
-        } header: {
-            Text("Через другие устройства")
-        } footer: {
+        } header: { Text("Приём маршрутов") } footer: {
             if draft.legacyAll {
-                Text("Сохранён прежний приём локальных и публичных сетей от всех устройств. Выключите его, чтобы выбрать источник XKeen. После применения прежний режим исчезнет.")
+                Text("Выключите прежний режим, чтобы отдельно выбрать LAN и внешние маршруты.")
+            } else if draft.scope == nil || draft.ownerID.isEmpty {
+                Text("Подключитесь к VPN, чтобы выбрать источники.")
             } else {
-                Text("LAN открывает доступ к частным подсетям других устройств. Для приёма только XKeen оставьте LAN выключенным.")
-                if draft.scope == nil || draft.ownerID.isEmpty {
-                    Text("Чтобы выбрать источник XKeen, подключитесь к VPN и дождитесь загрузки устройств.")
-                } else if draft.acceptXKeen && draft.services != 0 {
-                    Text("На роутере разрешите доступ этому устройству. Через XKeen пойдут выбранные домены и их поддомены. Остальные сайты открываются напрямую. Если роутер недоступен, используется обычное подключение. Собственный DNS приложений может обойти правила. При недоступности имён узлов MagicDNS используйте IP.")
-                } else if draft.acceptXKeen {
-                    Text("Для профиля «\(vpn.appliedProfile)» принимаются все разрешённые сервером публичные IPv4 от /24 до /32 выбранного узла, включая адреса других сайтов на том же IP. Конфигурация XKeen не копируется.")
-                    Text("Устройство можно выбрать до публикации маршрутов. Если источник отключится, после проверки эти адреса снова будут открываться обычным способом.")
-                    if !vpn.exitNodeID.isEmpty { Text("Приём возобновится после отключения Exit Node.") }
-                }
+                Text("Приём не меняет публикацию ваших сетей. Принимаются одобренные внешние IPv4 от /24 до /32. Остальные сайты открываются как обычно.")
+                if !vpn.exitNodeID.isEmpty { Text("Для выборочного приёма отключите Exit Node.") }
             }
-        }
-    }
-
-    @ViewBuilder private func serviceToggle(_ label: String, bit: Int) -> some View {
-        Toggle(label, isOn: Binding(get: { draft.services & bit != 0 }, set: { enabled in
-            if enabled { draft.services |= bit } else if draft.services != bit { draft.services &= ~bit }
-        })).disabled(draft.services == bit)
-    }
-
-    @ViewBuilder private var sourcePicker: some View {
-        Picker("Источник", selection: $draft.sourceID) {
-            Text("Выберите устройство").tag("")
-            if !draft.sourceID.isEmpty, selectedSource == nil {
-                Text("Устройство недоступно").tag(draft.sourceID)
-            }
-            ForEach(sources) { device in
-                Text("\(device.title) · \(device.address)\(device.online ? "" : " · не в сети")").tag(device.id)
-            }
-        }
-        .pickerStyle(.navigationLink)
-        if sources.isEmpty {
-            Button("Обновить список устройств") { vpn.refreshDevices() }
-        } else if !draft.sourceID.isEmpty && selectedSource?.online != true {
-            Text("Источник недоступен. Другой узел автоматически выбран не будет.").foregroundStyle(.secondary)
         }
     }
 
     private var share: some View {
         Section {
-            Toggle("Раздавать маршруты", isOn: $draft.sharePublic)
+            Toggle("Публиковать маршруты", isOn: $draft.sharePublic)
             if draft.sharePublic || !draft.publicRoutes.isEmpty {
-                TextField("Домен, IPv4 или подсеть", text: list, axis: .vertical)
+                TextField("example.org, 1.1.1.1, 8.8.8.0/24", text: list, axis: .vertical)
                     .lineLimit(3...10)
                     .font(.body.monospaced())
                     .keyboardType(.asciiCapable)
@@ -265,6 +241,8 @@ struct H2TSelectedRoutesView: View {
                     .autocorrectionDisabled()
                     .focused($typing)
                     .accessibilityLabel("Публичные адреса для раздачи")
+                Text("Записей: \(draft.publicRoutes.split(separator: ",").count) из 32")
+                    .font(.footnote).foregroundStyle(.secondary)
                 if !draft.publicRoutes.isEmpty {
                     Button("Очистить список", role: .destructive) {
                         draft.publicRoutes = ""
@@ -272,7 +250,7 @@ struct H2TSelectedRoutesView: View {
                     }
                 }
             }
-        } header: { Text("Через это устройство") } footer: {
+        } header: { Text("Публикация маршрутов") } footer: {
             Text("До 32 записей через запятую или по одной в строке. Укажите точный домен без маски, публичный IPv4 или подсеть от /24 до /32. Для локальных адресов откройте «Локальные сети».")
             if draft.sharePublic {
                 Text("Для домена объявляются найденные IPv4-адреса. Поддомены добавляйте отдельно. Сайты с общим IP тоже могут сменить маршрут. В Headscale может потребоваться одобрение.")

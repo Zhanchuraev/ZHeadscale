@@ -73,12 +73,6 @@ struct TunnelNetworkSettingsTests {
         precondition(networkDNS.dnsSettings == nil)
         precondition(networkDNS.ipv4Settings?.includedRoutes?.map(\.destinationAddress)
                      == ["100.64.0.0", "10.7.0.1"])
-        let serviceSplit = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
-            dnsServers: [], dnsDomains: [], magicDNS: false, incomingRoutes: ["10.253.240.0/20"], serviceMask: 1)
-        precondition(serviceSplit.dnsSettings?.matchDomains?.contains("googlevideo.com") == true)
-        precondition(serviceSplit.dnsSettings?.matchDomains?.contains("instagram.com") == false)
-        precondition(serviceSplit.dnsSettings?.matchDomains?.contains("") == false)
-        precondition(serviceSplit.dnsSettings?.matchDomainsNoSearch == true)
         let exitDNS = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: true,
             dnsServers: [], dnsDomains: ["mesh.example"], magicDNS: true,
             useNetworkDNSInSplitTunnel: true)

@@ -68,14 +68,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var lastGatewayRefresh: TimeInterval = 0
     private var routeInterface = ""
     private var appliedIncoming = [String]()
-    private var appliedServices = 0
     private var currentReceive = H2TReceivePolicy()
     private var incomingNeedsRefresh = false
     private var gatewayMessage = "Выключено"
 
     private func reportRoutes() {
         let accepting = currentReceive.enabled
-        let lanCount = appliedIncoming.filter { $0 != H2TReceivePolicy.pool && H2TWiFiRoutes.isPrivateLAN($0) }.count
+        let lanCount = appliedIncoming.filter(H2TWiFiRoutes.isPrivateLAN).count
         let sites = appliedIncoming.count - lanCount
         let text: String
         if !accepting { text = "" }
@@ -83,12 +82,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else if currentReceive.legacyAll { text = "Принято сетей IPv4: \(appliedIncoming.count)" }
         else {
             let lan = currentReceive.lan ? "Локальных сетей: \(lanCount)" : ""
-            let xkeen = !currentReceive.usesXKeen ? "" : (sites > 0 ? "Маршрутов XKeen: \(sites)" : "Ожидаю маршруты XKeen от выбранного устройства.")
-            let active = H2TReceivePolicy.serviceNames(appliedServices)
-            let missing = H2TReceivePolicy.serviceNames(currentReceive.services & ~appliedServices)
-            let selected = active.isEmpty ? "Сервисы XKeen недоступны. Проверьте доступ на роутере." :
-                "Через XKeen: " + active + (missing.isEmpty ? "" : ". Нет доступа: " + missing)
-            text = [lan, currentReceive.usesXKeen && currentReceive.services != 0 ? selected : xkeen].filter { !$0.isEmpty }.joined(separator: " · ")
+            let external = !currentReceive.usesExternal ? "" : (sites > 0 ? "Внешних маршрутов: \(sites)" : "Ожидаю внешние маршруты от выбранных устройств.")
+            text = [lan, external].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let warning = accepting && incomingNeedsRefresh ? "Не удалось обновить список маршрутов. Повторю автоматически." : ""
         let parts = [accepting && gatewayMessage == "Выключено" ? "" : gatewayMessage, text, warning]
@@ -276,7 +271,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         dnsLock.unlock()
     }
 
-    private func managedSettings(ipv4: String, fullTunnel: Bool, lan: Bool? = nil, networkDNS: Bool? = nil, incoming: [String] = [], services: Int = 0) -> NEPacketTunnelNetworkSettings {
+    private func managedSettings(ipv4: String, fullTunnel: Bool, lan: Bool? = nil, networkDNS: Bool? = nil, incoming: [String] = []) -> NEPacketTunnelNetworkSettings {
         dnsLock.lock()
         let dns = cachedDNS
         dnsLock.unlock()
@@ -284,7 +279,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                  dnsServers: dns.servers, dnsDomains: dns.domains, magicDNS: dns.magic,
                                  localJIT: localJITEnabled, allowLocalNetwork: lan ?? allowLocalNetwork,
                                  localWiFiPrefix: localWiFiSubnet,
-                                 useNetworkDNSInSplitTunnel: networkDNS ?? useNetworkDNSInSplitTunnel, incomingRoutes: incoming, serviceMask: services)
+                                 useNetworkDNSInSplitTunnel: networkDNS ?? useNetworkDNSInSplitTunnel, incomingRoutes: incoming)
     }
 
     private func startPolicyMonitoring() {
@@ -337,7 +332,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if !preserveRoutes {
             appliedIncoming = []
             currentReceive = H2TReceivePolicy()
-            appliedServices = 0
             incomingNeedsRefresh = false
             lastGateway = nil
             routeInterface = ""
@@ -510,7 +504,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let settings = H2TVPNPreferences.WiFiGateway(raw)
         let independent = settings.providesExit(sharingLAN: false)
         var scope: String?
-        if settings.xkeenSources != nil, let network, let document = try? H2TProfileDocument.load(from: defaults) {
+        if settings.routeSources != nil, let network, let document = try? H2TProfileDocument.load(from: defaults) {
             scope = document.routeSourceKey(server: runtimeServer, network: network)
         }
         let receive = settings.receivePolicy(scope: scope)
@@ -736,7 +730,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // router's public sites, even when both status queries failed together.
     private func interruptedProfile(_ reason: String, ip: String, token: Int) {
         guard startupIP == nil, !preferences.bool(forKey: "fullTunnel"),
-              !currentReceive.legacyAll, (appliedIncoming.contains(H2TReceivePolicy.pool) || appliedIncoming.contains(where: H2TWiFiRoutes.isPublicSite)) else {
+              !currentReceive.legacyAll, appliedIncoming.contains(where: H2TWiFiRoutes.isPublicSite) else {
             policyChanging = false
             profileError(reason)
             return
@@ -749,7 +743,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 guard let self, self.profileMayApply(token) else { return }
                 self.policyChanging = false
                 self.incomingNeedsRefresh = true
-                if error == nil { self.appliedIncoming = retained; self.appliedServices = 0 }
+                if error == nil { self.appliedIncoming = retained }
                 self.reportRoutes()
                 self.profileError(error == nil ? reason : "Не удалось снять публичные маршруты. Повторю проверку.")
                 self.retryProfile(after: 3)
@@ -835,18 +829,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let lan = !target.isEmpty && selected.route.allowLAN
                 let dns = target.isEmpty && selected.route.networkDNS
                 var confirmed = routes["ok"] as? Bool == true ? routes["incomingRoutes"] as? [String] : nil
-                if receivePolicy.usesXKeen {
+                if receivePolicy.usesExternal {
                     let ownerMatches = devices.contains { $0["self"] as? Bool == true && $0["id"] as? String == receivePolicy.ownerID }
-                    let sourceOnline = devices.contains { $0["self"] as? Bool == false && $0["id"] as? String == receivePolicy.sourceID && $0["online"] as? Bool == true }
-                    if !ownerMatches || !sourceOnline { confirmed = confirmed?.filter { $0 != H2TReceivePolicy.pool && H2TWiFiRoutes.isPrivateLAN($0) } }
+                    // The bridge independently checks each source against its current primary routes.
+                    let sourceOnline = devices.contains { device in
+                        guard let id = device["id"] as? String else { return false }
+                        return device["self"] as? Bool == false && receivePolicy.sourceIDs.contains(id) && device["online"] as? Bool == true
+                    }
+                    if !ownerMatches || !sourceOnline { confirmed = confirmed?.filter(H2TWiFiRoutes.isPrivateLAN) }
                 }
                 let receive = accepting && target.isEmpty
                 self.incomingNeedsRefresh = receive && confirmed == nil
                 let incoming = receive ? receivePolicy.routes(confirmed: confirmed, installed: self.appliedIncoming,
                                                                local: local ?? [], jit: self.localJITEnabled) : []
                 self.reportRoutes()
-                let services = incoming.contains(H2TReceivePolicy.pool) ? (routes["xkeenMask"] as? Int ?? 0) & receivePolicy.services : 0
-                if !starting, services == self.appliedServices, incoming == self.appliedIncoming, !self.profileNeedsReconcile, currentID == target, engineID == target,
+                if !starting, incoming == self.appliedIncoming, !self.profileNeedsReconcile, currentID == target, engineID == target,
                    lan == self.allowLocalNetwork, dns == self.useNetworkDNSInSplitTunnel {
                     self.policyChanging = false
                     self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns)
@@ -874,7 +871,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                             return
                         }
                         let settings = self.managedSettings(ipv4: ip, fullTunnel: !target.isEmpty,
-                                                            lan: lan, networkDNS: dns, incoming: incoming, services: services)
+                                                            lan: lan, networkDNS: dns, incoming: incoming)
                         self.setTunnelNetworkSettings(settings) { error in
                             DispatchQueue.main.async {
                                 guard self.profileMayApply(token) else { return }
@@ -884,7 +881,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                     return
                                 }
                                 self.policyChanging = false
-                                self.appliedServices = services
                                 self.appliedIncoming = incoming
                                 self.reportRoutes()
                                 self.profileNeedsReconcile = false
@@ -1051,8 +1047,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let payload: [String: Any] = ["action": action, "value": value, "exitID": exitID,
                                       "gatewayExit": gatewayExit, "gatewayLAN": gatewayLAN, "gatewayPublic": gatewayPublic,
                                       "gatewayInterface": gatewayInterface, "acceptRoutes": receive.legacyAll,
-                                      "acceptLAN": receive.lan, "xkeenSourceID": receive.sourceID,
-                                      "xkeenOwnerID": receive.ownerID, "xkeenMask": receive.services]
+                                      "acceptLAN": receive.lan, "routeSources": receive.sourceIDs,
+                                      "routeOwnerID": receive.ownerID]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let request = String(data: data, encoding: .utf8) else { return [:] }
         return request.withCString { raw in

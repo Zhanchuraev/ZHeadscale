@@ -209,7 +209,7 @@ struct VPNConfigurationTests {
         var sites = wiredPrefs.stored
         sites["acceptRoutes"] = false
         sites["acceptLAN"] = false
-        sites["xkeenSources"] = [key: ["source": "router", "owner": "phone"]]
+        sites["routeSources"] = [key: ["peers": ["router", "office"], "owner": ["phone"]]]
         host.set(sites, forKey: "wifiGatewaySettings")
         let scopedData = try H2TVPNPreferences(from: host).encode()
         try PropertyListDecoder().decode(H2TVPNPreferences.self, from: scopedData).install(in: tunnel)
@@ -219,22 +219,20 @@ struct VPNConfigurationTests {
         precondition(!scopedGateway.receivePolicy(scope: otherProfile).enabled)
         precondition(!scopedGateway.receivePolicy(scope: nil).enabled)
         let scoped = scopedGateway.receivePolicy(scope: key)
-        precondition(scoped.usesXKeen && !scoped.lan && !scoped.legacyAll)
+        precondition(scoped.usesExternal && scoped.sourceIDs == ["router", "office"] && !scoped.lan && !scoped.legacyAll)
+        var withoutExternal = sites
+        withoutExternal["acceptLAN"] = true
+        withoutExternal["sharePublic"] = true
+        withoutExternal["publicRoutes"] = "example.org"
+        withoutExternal.removeValue(forKey: "routeSources")
+        let manualOnly = H2TVPNPreferences.WiFiGateway(withoutExternal)
+        precondition(manualOnly.receivePolicy(scope: key).lan && !manualOnly.receivePolicy(scope: key).usesExternal)
+        precondition(manualOnly.sharePublic == true && manualOnly.publicRoutes == "example.org")
         let mixed = ["192.168.1.0/24", "8.8.8.8/32", "10.7.0.1/32", "100.64.0.3/32", "1.1.1.0/24",
                      "0.0.0.0/0", "224.1.1.1/32", "192.0.2.1/32", "198.18.0.1/32", "9.0.0.0/8"]
         precondition(scoped.routes(confirmed: mixed, installed: [], local: ["1.1.1.0/24"], jit: true) == ["8.8.8.8/32"])
         precondition(scoped.routes(confirmed: nil, installed: mixed, local: [], jit: false).isEmpty)
         let localOnly = H2TReceivePolicy(lan: true)
-        let pool = H2TReceivePolicy.pool
-        var limited = scoped
-        limited.services = 7
-        precondition(H2TReceivePolicy.serviceNames(7) == "YouTube, Instagram, ChatGPT")
-        precondition(H2TReceivePolicy.serviceNames(5) == "YouTube, ChatGPT")
-        precondition(H2TReceivePolicy.serviceNames(0).isEmpty)
-        precondition(limited.routes(confirmed: [pool, "8.8.8.8/32"], installed: [], local: [], jit: false) == [pool])
-        precondition(limited.routes(confirmed: nil, installed: [pool], local: [], jit: false).isEmpty)
-        precondition(limited.routes(confirmed: [pool], installed: [], local: ["10.253.241.0/24"], jit: false).isEmpty)
-        precondition(localOnly.routes(confirmed: [pool], installed: [], local: [], jit: false).isEmpty)
         precondition(localOnly.routes(confirmed: mixed, installed: [], local: [], jit: true) == ["192.168.1.0/24"])
         var combined = scoped
         combined.lan = true
@@ -242,7 +240,7 @@ struct VPNConfigurationTests {
                      ["1.1.1.0/24", "192.168.1.0/24", "8.8.8.8/32"])
         precondition(combined.routes(confirmed: nil, installed: mixed, local: [], jit: true) == ["192.168.1.0/24"])
         precondition(combined.routes(confirmed: [], installed: mixed, local: [], jit: true).isEmpty)
-        print("Independent publication, scoped XKeen source, LAN reception, legacy and JIT exclusions passed")
+        print("Independent publication, scoped public sources, LAN reception, legacy and JIT exclusions passed")
         print("Headscale standalone preferences, override expiration and registration messaging passed")
     }
 }
