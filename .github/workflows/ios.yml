@@ -9,17 +9,23 @@ on:
       - 'tools/verify-xcode-ipa.py'
       - 'experiments/tsnet-probe/**'
   workflow_dispatch:
+    inputs:
+      use_standard_mac:
+        description: Build on the standard macOS 26 pool if the Xcode 27 pool is busy
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: zheadscale-0.20.0
+  group: zheadscale-0.20.0-${{ inputs.use_standard_mac && 'standard' || 'xcode27' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.use_standard_mac && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

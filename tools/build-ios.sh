@@ -9,11 +9,19 @@ project="$module/ios-stageb"
 work="$(mktemp -d "$module/.ios-build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
+# The optional standard Mac runner ships an older SDK. The minimum installation
+# version is enforced for all three products after packing and by the verifier.
+sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+case "$sdk_version" in
+    27.*) export ZHS_BUILD_TARGET=27.1 ;;
+    26.*) export ZHS_BUILD_TARGET=26.0 ;;
+    *) echo "Unsupported iOS SDK: $sdk_version" >&2; exit 1 ;;
+esac
 cat > "$work/clang-ios" <<'CLANG'
 #!/bin/bash
 exec "$(xcrun --sdk iphoneos --find clang)" -arch arm64 \
     -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" \
-    -miphoneos-version-min=27.1 "$@"
+    -miphoneos-version-min="$ZHS_BUILD_TARGET" "$@"
 CLANG
 chmod +x "$work/clang-ios"
 mkdir -p "$module/build/ios-arm64" "$project/dist"
@@ -31,12 +39,12 @@ mkdir -p "$module/build/ios-arm64" "$project/dist"
 )
 xcrun xcodebuild -project "$project/HeadToTail.xcodeproj" -scheme HeadToTail \
     -configuration Release -destination 'generic/platform=iOS' \
-    -derivedDataPath "$project/DerivedData" IPHONEOS_DEPLOYMENT_TARGET=27.1 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" LD_AD_HOC_CODE_SIGNING_ALLOWED=NO build
+    -derivedDataPath "$project/DerivedData" IPHONEOS_DEPLOYMENT_TARGET="$ZHS_BUILD_TARGET" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" LD_AD_HOC_CODE_SIGNING_ALLOWED=NO build
 
 app="$project/DerivedData/Build/Products/Release-iphoneos/HeadToTail.app"
 mkdir "$work/Payload"
 ditto "$app" "$work/Payload/HeadToTail.app"
-# The binary targets the 27.1 SDK available on the build host. Raise the
+# The binary targets the SDK available on the build host. Raise the
 # installation floor on all three unsigned bundles, as for the Linux build.
 for bundle in "$work/Payload/HeadToTail.app" "$work/Payload/HeadToTail.app/PlugIns/"*.appex; do
     /usr/bin/plutil -replace MinimumOSVersion -string 27.2.1 "$bundle/Info.plist"
