@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const maxPublicEntries = 32
+const maxPublicEntries = 64
 const maxIncomingRoutes = 256
 
 // Private LANs are still valid for the separate, explicitly selected LAN
@@ -110,7 +110,7 @@ func resolvePublicRoutes(ctx context.Context, value string, blocked []netip.Pref
 		return nil, nil
 	}
 	if len(value) > maxPublicEntries*256 || strings.Count(value, ",") >= maxPublicEntries {
-		return nil, errors.New("Укажите не более 32 адресов, сетей или доменов")
+		return nil, errors.New("Укажите не более 64 адресов, сетей или доменов")
 	}
 	var prefixes []netip.Prefix
 	var names []string

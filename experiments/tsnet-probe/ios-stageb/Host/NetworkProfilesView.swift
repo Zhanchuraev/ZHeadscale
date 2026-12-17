@@ -64,12 +64,12 @@ struct H2TSelectedRoutes: Equatable {
                 throw H2TProfileUIError("Подключитесь к VPN и выберите от 1 до 64 источников внешних маршрутов.")
             }
         }
-        guard publicRoutes.utf8.count <= 8192 else { throw H2TProfileUIError("Список слишком длинный.") }
+        guard publicRoutes.utf8.count <= H2TWiFiRoutes.maximumCount * 256 else { throw H2TProfileUIError("Список слишком длинный.") }
         let entries = publicRoutes.split { $0.isNewline || $0 == "," }
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !sharePublic || !entries.isEmpty else { throw H2TProfileUIError("Добавьте хотя бы один адрес для раздачи.") }
-        guard entries.count <= 32 else { throw H2TProfileUIError("Допустимо не более 32 записей.") }
+        guard entries.count <= H2TWiFiRoutes.maximumCount else { throw H2TProfileUIError("Допустимо не более 64 записей.") }
         var result = [String]()
         var prefixes = [String]()
         for (index, entry) in entries.enumerated() {
@@ -89,6 +89,110 @@ struct H2TSelectedRoutes: Equatable {
         var copy = self
         copy.publicRoutes = result.joined(separator: ",")
         return copy
+    }
+}
+
+// Read-only snapshot. No administrative API, cookies or changes to network preferences.
+@MainActor
+private struct H2TInstalledRoutesView: View {
+    @ObservedObject var vpn: H2TVPNController
+    @State private var test: UUID?
+    @State private var answers = [String: [String]]()
+    @State private var testing = false
+    @State private var search = ""
+    private let hosts = ["www.youtube.com", "m.youtube.com", "youtubei.googleapis.com",
+                         "i.ytimg.com", "redirector.googlevideo.com", "manifest.googlevideo.com"]
+
+    var body: some View {
+        List {
+            if vpn.running && !vpn.providerUnavailable && vpn.exitNodeID.isEmpty,
+               let routes = vpn.installedExternal {
+                if !routes.isEmpty {
+                    Section {
+                        Button {
+                            answers = [:]
+                            testing = true
+                            test = UUID()
+                        } label: {
+                            HStack {
+                                Text(testing ? "Проверяю DNS…" : "Проверить YouTube")
+                                Spacer()
+                                if testing { ProgressView() }
+                            }
+                        }.disabled(testing)
+                        ForEach(hosts, id: \.self) { host in
+                            if let ips = answers[host] {
+                                coverage(host, ips, routes)
+                            }
+                        }
+                    } footer: {
+                        Text("Сравниваем адреса DNS этого iPhone с установленными маршрутами. Серверы видео могут меняться. Проверка не запускает ролик. IPv6 в эти правила не входит.")
+                    }
+                }
+                Section {
+                    if routes.isEmpty {
+                        Text("Пока нет внешних маршрутов. Проверьте источник и одобрение подсетей на сервере.")
+                    } else {
+                        ForEach(routes.filter { search.isEmpty || $0.contains(search) ||
+                            H2TWiFiRoutes.matchedExternal(search, in: [$0]) != nil }, id: \.self) { route in
+                            Text(route).monospacedDigit().textSelection(.enabled)
+                        }
+                    }
+                } header: { Text("Установлено IPv4 · \(routes.count)") }
+            } else {
+                Text(vpn.exitNodeID.isEmpty ? "Жду подтверждения маршрутов от VPN." : "Сейчас используется Exit Node.")
+            }
+        }
+        .navigationTitle("Внешние маршруты")
+        .searchable(text: $search, prompt: "Адрес IPv4 или часть подсети")
+        .toolbar {
+            Button("Обновить", systemImage: "arrow.clockwise") {
+                vpn.refreshExtensionStatus()
+            }
+        }
+        .onChange(of: vpn.installedExternal) { _, _ in
+            test = nil
+            answers = [:]
+            testing = false
+        }
+        .task(id: test) {
+            guard let request = test else { return }
+            await withTaskGroup(of: (String, [String]).self) { group in
+                for host in hosts {
+                    group.addTask {
+                        let ips = (try? await H2TConnectivityProbe.resolve(host)) ?? []
+                        return (host, ips)
+                    }
+                }
+                for await (host, ips) in group {
+                    guard !Task.isCancelled, test == request else { return }
+                    answers[host] = ips
+                }
+            }
+            if test == request && !Task.isCancelled { testing = false }
+        }
+    }
+
+    private func coverage(_ name: String, _ ips: [String], _ routes: [String]) -> some View {
+        let v4 = ips.filter { !$0.contains(":") }
+        let count = v4.filter { H2TWiFiRoutes.matchedExternal($0, in: routes) != nil }.count
+        let result = v4.isEmpty ? (ips.isEmpty ? "Нет ответа DNS" : "Только IPv6") :
+            "В маршрутах \(count) из \(v4.count) IPv4"
+        return DisclosureGroup {
+            ForEach(ips, id: \.self) { ip in
+                VStack(alignment: .leading) {
+                    Text(ip).monospacedDigit().textSelection(.enabled)
+                    Text(H2TWiFiRoutes.matchedExternal(ip, in: routes) ?? "Вне списка")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.subheadline)
+                Text(result).font(.caption)
+                    .foregroundStyle(count > 0 && count == v4.count ? Color.secondary : Color.orange)
+            }
+        }
     }
 }
 
@@ -120,6 +224,17 @@ struct H2TSelectedRoutesView: View {
                     ZProviderNotice(vpn: vpn)
                 } else {
                     receive
+                    if (saved.legacyAll || saved.acceptExternal), vpn.running, vpn.exitNodeID.isEmpty {
+                        Section {
+                            NavigationLink {
+                                H2TInstalledRoutesView(vpn: vpn)
+                            } label: {
+                                LabeledContent("Установленные IPv4", value: vpn.installedExternal.map { String($0.count) } ?? "Проверка…")
+                            }
+                        } footer: {
+                            Text("Только внешние маршруты. Внутри можно проверить адреса YouTube по DNS.")
+                        }
+                    }
                     share
                     if saved != draft { changes }
                 }
@@ -170,6 +285,14 @@ struct H2TSelectedRoutesView: View {
         vpn.devices.filter { !$0.selfDevice && !$0.id.isEmpty && $0.id != draft.ownerID }
     }
 
+    private var sourceTitle: String {
+        if draft.sourceIDs.isEmpty { return "Выбрать" }
+        if draft.sourceIDs.count == 1, let id = draft.sourceIDs.first {
+            return sources.first { $0.id == id }?.title ?? "Недоступен"
+        }
+        return "Выбрано \(draft.sourceIDs.count)"
+    }
+
     private var receiveSummary: String {
         if draft.legacyAll { return "Сохраняется прежний приём всех маршрутов." }
         let lan = draft.acceptLAN ? "Приём LAN включён." : "Приём LAN выключен."
@@ -213,7 +336,7 @@ struct H2TSelectedRoutesView: View {
                             }
                         }.navigationTitle("Источники")
                     } label: {
-                        LabeledContent("Источники", value: draft.sourceIDs.isEmpty ? "Выбрать" : String(draft.sourceIDs.count))
+                        LabeledContent("Источники", value: sourceTitle)
                     }
                 }
             }
@@ -241,7 +364,7 @@ struct H2TSelectedRoutesView: View {
                     .autocorrectionDisabled()
                     .focused($typing)
                     .accessibilityLabel("Публичные адреса для раздачи")
-                Text("Записей: \(draft.publicRoutes.split(separator: ",").count) из 32")
+                Text("Записей: \(draft.publicRoutes.split(separator: ",").count) из 64")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !draft.publicRoutes.isEmpty {
                     Button("Очистить список", role: .destructive) {
@@ -251,7 +374,7 @@ struct H2TSelectedRoutesView: View {
                 }
             }
         } header: { Text("Публикация маршрутов") } footer: {
-            Text("До 32 записей через запятую или по одной в строке. Укажите точный домен без маски, публичный IPv4 или подсеть от /24 до /32. Для локальных адресов откройте «Локальные сети».")
+            Text("До 64 записей, через запятую или по одной в строке. Локальные сети и все IPv4, найденные по DNS, занимают места в общем лимите 64 маршрутов. Укажите точный домен без маски, публичный IPv4 или подсеть от /24 до /32. Для локальных адресов откройте «Локальные сети».")
             if draft.sharePublic {
                 Text("Для домена объявляются найденные IPv4-адреса. Поддомены добавляйте отдельно. Сайты с общим IP тоже могут сменить маршрут. В Headscale может потребоваться одобрение.")
                 Text("Если системный DNS указывает на сам телефон или Tailscale, для доменов используется резервный DNS Cloudflare.")

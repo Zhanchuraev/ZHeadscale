@@ -164,6 +164,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                           localWiFiSubnet: preferred?.subnet,
                                           localNetworks: networks,
                                           gatewaySettled: self.appliedGatewayRevision == self.gatewayRevision,
+                                          incoming: self.incomingNeedsRefresh ||
+                                              self.profileNeedsReconcile || self.appliedGatewayRevision != self.gatewayRevision
+                                              ? nil : self.appliedIncoming,
                                           traffic: self.packetPump?.trafficSnapshot())
                 completionHandler?(try? JSONEncoder().encode(report))
             }

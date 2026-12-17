@@ -97,6 +97,7 @@ final class H2TVPNController: ObservableObject {
     private var statusID: UUID?
     private var pendingDelivery: String?
     private var pendingError = ""
+    @Published private(set) var installedExternal: [String]?
     @Published private(set) var wifiGatewayStatus = "Выключено"
     @Published private(set) var gatewayPhase = H2TGatewayPhase.disabled
     @Published var publicIP = ""
@@ -369,6 +370,7 @@ final class H2TVPNController: ObservableObject {
             observedSSID = ""
             localWiFiSubnet = nil
             gatewayPhase = .disabled
+            installedExternal = nil
             profileNetwork = ""
             localJITActive = false
             recoveryEpoch = ""
@@ -663,6 +665,9 @@ final class H2TVPNController: ObservableObject {
             invalidateNetworkChecks()
         }
         if runtimeConnected != confirmed { runtimeConnected = confirmed }
+        let current = confirmed && !report.fullTunnel && report.exitID.isEmpty &&
+            report.gatewaySettled == true ? report.installedExternal : nil
+        if installedExternal != current { installedExternal = current }
         if wifiGatewayStatus != report.gatewayStatus { wifiGatewayStatus = report.gatewayStatus }
         let nextGatewayPhase = report.gatewayPhase ?? .waiting
         if gatewayPhase != nextGatewayPhase { gatewayPhase = nextGatewayPhase }
@@ -730,7 +735,9 @@ final class H2TVPNController: ObservableObject {
         else if report.phase != "starting" && registrationURL != nil { registrationURL = nil }
         if !report.error.isEmpty { details = report.error }
         else if report.phase == "connected" {
-            let label = report.fullTunnel ? "IPv4-трафик идёт через выбранный Exit Node." : "Приватная сеть подключена. Обычный интернет идёт напрямую."
+            let label = report.fullTunnel ? "IPv4-трафик идёт через выбранный Exit Node." :
+                ((current?.isEmpty == false) ? "Выбранные адреса идут через сеть. Остальной интернет идёт напрямую." :
+                    "Приватная сеть подключена. Обычный интернет идёт напрямую.")
             if details != label { details = label }
         }
         else if report.phase == "starting", registrationURL == nil { details = "Подключаюсь к Headscale…" }
@@ -1248,7 +1255,7 @@ final class H2TVPNController: ObservableObject {
         profileError = ""
         objectWillChange.send()
         preferences.set(values, forKey: "wifiGatewaySettings")
-        if running { gatewayPhase = .applying; wifiGatewayStatus = "Проверяю маршруты…" }
+        if running { installedExternal = nil; gatewayPhase = .applying; wifiGatewayStatus = "Проверяю маршруты…" }
         preferencesChanged = true
         flushPreferences()
         return ""

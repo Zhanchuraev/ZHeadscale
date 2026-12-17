@@ -146,9 +146,18 @@ struct VPNConfigurationTests {
         let restored = try JSONDecoder().decode(H2TVPNRuntime.self, from: JSONEncoder().encode(report))
         precondition(restored.received == 0 && restored.sent == 0)
         let current = H2TVPNRuntime(from: tunnel, server: server, registrationURL: "",
+                                    incoming: ["192.168.9.0/24", "0.0.0.0/0", "8.8.8.4/31", "1.1.1.1/32", "10.0.0.0/8"],
                                     traffic: (received: 5_000_000_000, sent: 9_000_000_000))
         let sampled = try JSONDecoder().decode(H2TVPNRuntime.self, from: JSONEncoder().encode(current))
         precondition(sampled.received == 5_000_000_000 && sampled.sent == 9_000_000_000)
+        precondition(restored.installedExternal == nil)
+        let active = sampled.installedExternal ?? []
+        precondition(active == ["8.8.8.4/31", "1.1.1.1/32"])
+        precondition(H2TWiFiRoutes.matchedExternal("8.8.8.5", in: active) == "8.8.8.4/31")
+        precondition(H2TWiFiRoutes.matchedExternal("1.1.1.1", in: active) == "1.1.1.1/32")
+        for address in ["8.8.8.3", "8.8.8.6", "1.1.1.1/32", "10.0.0.1", "::1", "1.1.1.999"] {
+            precondition(H2TWiFiRoutes.matchedExternal(address, in: active) == nil)
+        }
         precondition(restored.server == server && restored.registrationURL == login)
         precondition(restored.localWiFiSubnet == lan && restored.gatewayPhase == .advertising)
         precondition(restored.localNetworks == [wifi, ethernet] && restored.advertisedSubnet == normalized)

@@ -52,6 +52,13 @@ enum H2TWiFiRoutes {
         guard let prefix = Prefix(text), prefix.bits >= 24, isLocalPrefix(text), !isPrivateLAN(text) else { return false }
         return !nonPublic.contains { $0.overlaps(prefix) }
     }
+    // Check an address against routes already committed by NetworkExtension.
+    // A DNS match is evidence of prefix coverage only, not a transfer test.
+    static func matchedExternal(_ host: String, in routes: [String]) -> String? {
+        guard !host.contains("/"), let address = Prefix(host), address.text == host + "/32" else { return nil }
+        return routes.first { isPublicSite($0) && Prefix($0)?.contains(address) == true }
+    }
+
     private static let reserved = ["0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
                                    "224.0.0.0/4", "240.0.0.0/4"].compactMap(Prefix.init)
 
@@ -300,6 +307,7 @@ struct H2TVPNRuntime: Codable {
     let gatewayStatus: String
     let gatewayPhase: H2TGatewayPhase?
     let gatewaySettled: Bool?
+    let installedExternal: [String]?
     let exitStartedAt: Date?
     let profileName: String
     let profileReason: String
@@ -325,7 +333,9 @@ struct H2TVPNRuntime: Codable {
 
     init(from defaults: UserDefaults, server: String, registrationURL: String,
          localWiFiSubnet: String? = nil, localNetworks: [H2TLocalNetwork] = [], gatewaySettled: Bool? = nil,
+         incoming: [String]? = nil,
          traffic: (received: Int64, sent: Int64)? = nil) {
+        installedExternal = incoming.map { Array($0.prefix(256).filter(H2TWiFiRoutes.isPublicSite)) }
         self.gatewaySettled = gatewaySettled
         self.server = server
         self.registrationURL = registrationURL

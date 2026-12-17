@@ -41,7 +41,7 @@ func TestPublicRoutesRejectLocalAndMalformed(t *testing.T) {
 	for _, input := range []string{"0.0.0.0/0", "8.8.8.0/23", "8.8.8.1/24", "::1", "::ffff:9.9.9.9", "9.9.9.0/24", "9.9.9.7", "127.0.0.1",
 		"192.168.4.1", "100.100.100.100", "172.16.0.1", "10.0.0.1", "192.0.2.3", "192.0.0.43", "169.254.1.1", "198.18.255.3", "198.51.100.2",
 		"203.0.113.0/24", "224.0.0.1", "240.0.0.1", "255.255.255.255", "*.example.org", "https://example.org", "host.ts.net", "test.home",
-		"a..b", "x.local", "localhost", "site.org:80", "foo.lan", "8.8.8.8,", strings.Repeat("x.org,", 32) + "a.org"} {
+		"a..b", "x.local", "localhost", "site.org:80", "foo.lan", "8.8.8.8,", strings.Repeat("x.org,", maxPublicEntries) + "a.org"} {
 		got, err := resolvePublicRoutes(t.Context(), input, blocked, 64, func(_ context.Context, name string) ([]netip.Addr, error) {
 			t.Errorf("queried malformed name %q", name)
 			return nil, nil
@@ -89,5 +89,23 @@ func TestIncomingRouteScope(t *testing.T) {
 		if !incomingAllowed(netip.MustParsePrefix(prefix), blocked) {
 			t.Fatalf("rejected %s", prefix)
 		}
+	}
+}
+
+func TestPublicationMatchesPanelBudget(t *testing.T) {
+	var values []string
+	for i := range 64 {
+		values = append(values, netip.AddrFrom4([4]byte{8, 8, 8, byte(i)}).String())
+	}
+	text := strings.Join(values, ",")
+	got, err := resolvePublicRoutes(t.Context(), text, nil, 64, nil)
+	if err != nil || len(got) != 64 {
+		t.Fatalf("full list: %d %v", len(got), err)
+	}
+	if got, err := resolvePublicRoutes(t.Context(), text, nil, 62, nil); err == nil || len(got) > 0 {
+		t.Fatal("LAN slots were not reserved")
+	}
+	if got, err := resolvePublicRoutes(t.Context(), text+",9.9.9.9", nil, 65, nil); err == nil || len(got) > 0 {
+		t.Fatal("accepted more than 64 inputs")
 	}
 }
