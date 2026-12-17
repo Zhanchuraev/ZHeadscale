@@ -247,6 +247,15 @@ struct ZNetworkView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var pins = ZPinnedIDs()
 
+    init(vpn: H2TVPNController, server: String, deviceName: Binding<String>,
+         connect: @escaping () -> Void, chooseServer: @escaping () -> Void) {
+        self.vpn = vpn
+        self.server = server
+        self._deviceName = deviceName
+        self.connect = connect
+        self.chooseServer = chooseServer
+    }
+
     private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     @State private var filter = ZDeviceFilter.all

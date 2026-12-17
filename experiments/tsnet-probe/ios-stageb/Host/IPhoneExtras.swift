@@ -37,6 +37,12 @@ struct H2TPeerBookmarks: View {
     @ObservedObject var vpn: H2TVPNController
     let device: H2TDevice
     private var bookmarks = Bookmarks()
+
+    init(vpn: H2TVPNController, device: H2TDevice) {
+        self.vpn = vpn
+        self.device = device
+    }
+
     @State private var adding = false
     @State private var name = ""
     @State private var address = ""
@@ -101,6 +107,11 @@ struct ZPinnedIDs: DynamicProperty {
 struct H2TPinnedDevices: View {
     @ObservedObject var vpn: H2TVPNController
     private var bookmarks = Bookmarks()
+
+    init(vpn: H2TVPNController) {
+        self.vpn = vpn
+    }
+
     private var pinned: [H2TDevice] {
         let records = bookmarks.records[vpn.bookmarkScope] ?? [:]
         return vpn.devices.filter { records[$0.id]?.pinned == true }
