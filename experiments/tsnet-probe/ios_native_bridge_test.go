@@ -65,3 +65,36 @@ func TestCaptureHeadscaleRegistrationURL(t *testing.T) {
 		t.Fatal("accepted non-registration URL")
 	}
 }
+
+func TestNativeReadBatch(t *testing.T) {
+	bridge, err := packetbridge.New("test", 1280, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.Close()
+	get := &h2tRuntime{ctx: context.Background(), bridge: bridge}
+	h2tMu.Lock()
+	if h2t != nil {
+		h2tMu.Unlock()
+		t.Fatal("runtime in use")
+	}
+	h2t = get
+	h2tMu.Unlock()
+	defer func() { h2tMu.Lock(); h2t = nil; h2tMu.Unlock() }()
+	src := make([]byte, 1280)
+	src[0] = 0x45
+	src[1200] = 99
+	if _, err = bridge.Write([][]byte{src, src[:40]}, 0); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 2*1280)
+	if H2TReadPackets(unsafe.Pointer(&buf[0]), 2560, nil, 2) != -1 {
+		t.Fatal("null sizes accepted")
+	}
+	// Use the same signed 32-bit slice layout as the Swift caller.
+	var sizes [2]int32
+	if H2TReadPackets(unsafe.Pointer(&buf[0]), 2559, unsafe.Pointer(&sizes[0]), 2) != -1 ||
+		H2TReadPackets(unsafe.Pointer(&buf[0]), 2560, unsafe.Pointer(&sizes[0]), 2) != 2 || sizes[0] != 1280 || sizes[1] != 40 || buf[1200] != 99 || buf[1280] != 0x45 {
+		t.Fatal("invalid batch", sizes)
+	}
+}

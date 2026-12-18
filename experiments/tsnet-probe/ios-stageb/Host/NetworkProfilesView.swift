@@ -199,8 +199,11 @@ struct H2TSelectedRoutesView: View {
                             } label: {
                                 LabeledContent("Установленные IPv4", value: vpn.installedExternal.map { String($0.count) } ?? "Проверка…")
                             }
+                            if saved.acceptExternal && !saved.sourceIDs.isEmpty {
+                                NavigationLink("Домены источников") { sourceDomains }
+                            }
                         } footer: {
-                            Text("Только внешние маршруты. Внутри можно проверить адреса YouTube по DNS.")
+                            Text("В «Установленные IPv4» можно проверить адреса YouTube. Для просмотра доменов нужен доступ к спискам на источнике.")
                         }
                     }
                     share
@@ -307,19 +310,75 @@ struct H2TSelectedRoutesView: View {
         })
     }
 
+    // Reading the catalog must not change the selection or install a route.
+    // Ask only the source the user opens, not every peer when the page loads.
+    private var sourceDomains: some View {
+        List {
+            if vpn.running, vpn.routeSettingsServer == server, vpn.selectedRoutes == saved, !vpn.providerUnavailable {
+                ForEach(saved.sourceIDs.sorted(), id: \.self) { id in
+                    if let device = sources.first(where: { $0.id == id }), device.online {
+                        Section {
+                            let rows = remoteLists[id] ?? []
+                            if saved.selectedLists[id] == nil {
+                                Text("Приём по IP. Просмотр доменов не меняет настройки DNS.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            ForEach(rows) { item in
+                                DisclosureGroup {
+                                    if item.domains.isEmpty {
+                                        Text("Только IPv4 и подсети").foregroundStyle(.secondary)
+                                    } else {
+                                        ForEach(item.domains, id: \.self) { name in
+                                            Text(name).font(.callout.monospaced()).textSelection(.enabled)
+                                        }
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(item.name)
+                                        let chosen = saved.selectedLists[id]?.contains(item.key) == true
+                                        Text("Доменов \(item.domains.count) · IPv4 \(item.routes.count)" + (chosen ? " · Выбрано" : ""))
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            if let message = listErrors[id] {
+                                Text(message).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Button(querying.contains(id) ? "Загрузка…" : (rows.isEmpty ? "Получить списки" : "Обновить списки")) { fetchLists(id) }
+                                .disabled(querying.contains(id))
+                        } header: { Text(device.title) }
+                        .onAppear { if saved.sourceIDs.count == 1 { fetchLists(id) } }
+                    } else {
+                        Text("Источник не в сети").foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("Откройте маршруты заново после подключения к выбранной сети.")
+            }
+        }
+        .navigationTitle("Домены источников")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     private func fetchLists(_ id: String) {
         guard !querying.contains(id), let server, server == vpn.routeSettingsServer else { return }
         querying.insert(id)
         listErrors.removeValue(forKey: id)
         let identity = draft.ownerID
+        let ip = vpn.connectedIP
         Task { @MainActor in
             defer { querying.remove(id) }
             do {
                 let found = try await vpn.fetchLists(peer: id, server: server)
-                guard server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                guard server == vpn.routeSettingsServer, draft.ownerID == identity,
+                      vpn.running, vpn.connectedIP == ip, saved.sourceIDs.contains(id) || draft.sourceIDs.contains(id) else { return }
                 remoteLists[id] = found
                 if found.isEmpty { listErrors[id] = "У источника нет активных списков." }
-            } catch { listErrors[id] = error.localizedDescription }
+            } catch {
+                guard server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                remoteLists.removeValue(forKey: id)
+                listErrors[id] = error.localizedDescription + " На роутере откройте «Публикация маршрутов → Маршруты DNS → Доступ к спискам» и выберите этот iPhone или iPad."
+            }
         }
     }
 
@@ -340,18 +399,24 @@ struct H2TSelectedRoutesView: View {
                 if all { draft.selectedLists.removeValue(forKey: id) }
                 else { draft.selectedLists[id] = []; fetchLists(id) }
             }))
-            if picked != nil {
-                ForEach(rows) { item in
+            if picked == nil {
+                Text("Принимаются маршруты по IP. Чтобы посмотреть домены без смены режима, нажмите «Обновить списки».")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(rows) { item in
+                if picked != nil {
                     Toggle(isOn: listSwitch(id, item.key)) {
                         Text(item.name)
                         Text("Домены \(item.domains.count) · IPv4 \(item.routes.count)")
                     }
-                    DisclosureGroup("Домены и сети · " + item.name) {
-                        ForEach(item.domains + item.routes, id: \.self) { text in
-                            Text(text).font(.caption.monospaced()).textSelection(.enabled)
-                        }
+                }
+                DisclosureGroup("Домены и сети · " + item.name) {
+                    ForEach(item.domains + item.routes, id: \.self) { text in
+                        Text(text).font(.caption.monospaced()).textSelection(.enabled)
                     }
                 }
+            }
+            if picked != nil {
                 ForEach((picked ?? []).filter { key in !rows.contains { $0.key == key } }, id: \.self) { key in
                     Toggle("Сохранённый список · " + String(key.prefix(6)), isOn: listSwitch(id, key))
                 }

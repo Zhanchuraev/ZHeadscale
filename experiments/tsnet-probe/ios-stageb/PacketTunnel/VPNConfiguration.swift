@@ -10,6 +10,11 @@ enum H2TWiFiRoutes {
         let base: UInt32
         let bits: Int
 
+        init(base: UInt32, bits: Int) {
+            self.base = base
+            self.bits = bits
+        }
+
         init?(_ text: String) {
             let parts = text.split(separator: "/", omittingEmptySubsequences: false)
             guard parts.count == 1 || parts.count == 2 else { return nil }
@@ -77,6 +82,28 @@ enum H2TWiFiRoutes {
             guard let prefix = Prefix(item), isPrivateLAN(item) || isPublicSite(item) else { return false }
             return !exclusions.contains { prefix.overlaps($0) }
         }).sorted()
+    }
+
+    // The kernel needs the exact union only. Keep the original route grants
+    // for the engine, status and diagnostics. Merge adjacent *siblings*, not
+    // neighbours across a CIDR boundary, never fill holes or collapse LANs.
+    static func networkCover(_ validated: [String]) -> [String] {
+        let ordered = validated.compactMap(Prefix.init).sorted { lhs, rhs in
+            lhs.base == rhs.base ? lhs.bits < rhs.bits : lhs.base < rhs.base
+        }
+        var result = [Prefix]()
+        for var next in ordered {
+            if result.last?.contains(next) == true { continue }
+            while let prev = result.last, prev.bits == next.bits, next.bits > 14 {
+                let step = UInt32(1) << (32 - next.bits)
+                guard (prev.base ^ next.base) == step,
+                      !privateLAN.contains(where: { $0.contains(next) || $0.contains(prev) }) else { break }
+                result.removeLast()
+                next = Prefix(base: prev.base, bits: prev.bits - 1)
+            }
+            result.append(next)
+        }
+        return result.map(\.text).sorted()
     }
 
     // A missing snapshot from the engine is not an authoritative empty network.

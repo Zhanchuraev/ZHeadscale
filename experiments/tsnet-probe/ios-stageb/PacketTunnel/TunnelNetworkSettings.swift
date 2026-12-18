@@ -53,7 +53,8 @@ func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dns
         // Only approved, selected routes from the engine. A subnet must never
         // turn a split profile into a default route or shadow local JIT.
         let blocked = localWiFiPrefix.map { [$0] } ?? []
-        for prefix in H2TWiFiRoutes.incoming(incomingRoutes, excluding: blocked, jit: localJIT) {
+        let safe = H2TWiFiRoutes.incoming(incomingRoutes, excluding: blocked, jit: localJIT)
+        for prefix in H2TWiFiRoutes.networkCover(safe) {
             let parts = prefix.split(separator: "/")
             guard parts.count == 2, let bits = Int(parts[1]), (1...32).contains(bits) else { continue }
             let mask = UInt32.max << (32 - bits)

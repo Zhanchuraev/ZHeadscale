@@ -19,6 +19,15 @@ struct TunnelNetworkSettingsTests {
         precondition(splitSites.dnsSettings?.matchDomains == ["mesh.example", "video.example"])
         precondition(splitSites.dnsSettings?.searchDomains == ["mesh.example"])
         precondition(splitSites.dnsSettings?.matchDomainsNoSearch == true)
+        let contiguous = (0..<256).map { "9.9.9.\($0)/32" }
+        let dense = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
+            dnsServers: [], dnsDomains: [], magicDNS: false, incomingRoutes: contiguous)
+        precondition(dense.ipv4Settings?.includedRoutes?.map(\.destinationAddress) == ["100.64.0.0", "9.9.9.0"])
+        precondition(dense.ipv4Settings?.includedRoutes?.last?.destinationSubnetMask == "255.255.255.0")
+        let withGap = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
+            dnsServers: [], dnsDomains: [], magicDNS: false, localWiFiPrefix: "9.9.9.0/25", incomingRoutes: contiguous)
+        precondition(withGap.ipv4Settings?.includedRoutes?.map(\.destinationAddress) == ["100.64.0.0", "9.9.9.128"])
+        precondition(withGap.ipv4Settings?.includedRoutes?.last?.destinationSubnetMask == "255.255.255.128")
         let selected = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
             dnsServers: [], dnsDomains: [], magicDNS: false, localJIT: true,
             localWiFiPrefix: "192.168.10.0/24", incomingRoutes: received)

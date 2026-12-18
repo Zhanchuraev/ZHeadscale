@@ -56,7 +56,7 @@ xcrun strip -S "$work/Payload/HeadToTail.app/PlugIns/ZHeadscaleWidgets.appex/ZHe
 notices="$work/Payload/HeadToTail.app/Notices"
 mkdir -p "$notices"
 cp "$root/LICENSE" "$root"/licenses/*.txt "$notices/"
-output="$project/dist/ZHeadscale-0.22.0-unsigned.ipa"
+output="$project/dist/ZHeadscale-0.22.1-unsigned.ipa"
 (cd "$work" && ditto -c -k --norsrc --keepParent Payload "$work/product.ipa")
 python3 "$root/tools/verify-xcode-ipa.py" "$work/product.ipa"
 mv "$work/product.ipa" "$output"

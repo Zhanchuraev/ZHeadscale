@@ -24,6 +24,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var networkMonitor: NWPathMonitor?
     private var recoveryPolicy = H2TRecoveryPolicy()
     private var recoveryWork: DispatchWorkItem?
+    private var pressureMonitor: DispatchSourceMemoryPressure?
+    private var lastPressureTrim = -Double.infinity
     private let recoveryQueue = DispatchQueue(label: "dev.headtotail.recovery", qos: .utility)
     private var recoveryEpoch = 0 {
         didSet {
@@ -135,7 +137,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         refreshWidget()
         pendingRegistrationURL = registrationURL
-        if state == "error" || state == "stopped" { controlChannel = nil }
+        if state == "error" || state == "stopped" {
+            preferences.removeObject(forKey: "tunnelSessionOpen")
+            pressureMonitor?.cancel()
+            pressureMonitor = nil
+            controlChannel = nil
+        }
         switch state {
         case "starting": startupSender?.send(H2TStartupEvent(phase: .starting))
         case "awaiting-registration": startupSender?.send(H2TStartupEvent(phase: .registration, message: registrationURL))
@@ -857,8 +864,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.reportRoutes()
                 let sites = receive && confirmed != nil && receivePolicy.usesExternal && !receivePolicy.siteKeys.isEmpty
                     ? (routes["siteDomains"] as? [String] ?? []) : []
-                if !starting, sites == self.appliedSites, incoming == self.appliedIncoming, !self.profileNeedsReconcile, currentID == target, engineID == target,
-                   lan == self.allowLocalNetwork, dns == self.useNetworkDNSInSplitTunnel {
+                let sameProfile = !starting && !self.profileNeedsReconcile && currentID == target && engineID == target
+                    && lan == self.allowLocalNetwork && dns == self.useNetworkDNSInSplitTunnel
+                if sameProfile, sites == self.appliedSites,
+                   incoming == self.appliedIncoming ||
+                   H2TWiFiRoutes.networkCover(incoming) == H2TWiFiRoutes.networkCover(self.appliedIncoming) {
+                    self.appliedIncoming = incoming
                     self.policyChanging = false
                     self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns)
                     if runAsExit { self.updateWiFiGateway(for: network) }
@@ -906,7 +917,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                     self.finishProfileStartup(ip: ip)
                                 } else {
                                     if runAsExit { self.updateWiFiGateway(for: network) }
-                                    self.recoveryRouteChanged()
+                                    if sameProfile {
+                                        // Only the split data changed. Do not mark the VPN as
+                                        // reconnecting or restart healthy connectivity probes.
+                                        self.recordTunnelEvent("Обновлены маршруты · IPv4 \(incoming.count) · доменов \(sites.count)")
+                                    } else {
+                                        self.recoveryRouteChanged()
+                                    }
                                 }
                             }
                         }
@@ -977,6 +994,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             localJIT: localJITEnabled ? H2TLocalJIT(tailnetIPv4: ip) : nil)
         preferences.set(localJITEnabled, forKey: "localJITActive")
         packetPump?.start()
+        recordTunnelEvent("VPN подключён · принято маршрутов \(appliedIncoming.count) · доменов \(appliedSites.count)")
         publish("connected", ip: ip)
         startPolicyMonitoring()
         let callback = startupCompletion
@@ -988,13 +1006,30 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // on one serial queue; epochs discard results from an older network/route.
     private func setRecoveryStatus(_ status: String, event: String? = nil) {
         preferences.set(status, forKey: "recoveryStatus")
-        if let event {
-            let formatter = ISO8601DateFormatter()
-            var events = preferences.stringArray(forKey: "recoveryEvents") ?? []
-            events.append("\(formatter.string(from: Date())) · \(event)")
-            preferences.set(Array(events.suffix(40)), forKey: "recoveryEvents")
-            NSLog("ZHeadscale · восстановление: %@", event)
+        if let event { recordTunnelEvent(event) }
+    }
+
+    private func recordTunnelEvent(_ event: String) {
+        let formatter = ISO8601DateFormatter()
+        var events = preferences.stringArray(forKey: "recoveryEvents") ?? []
+        events.append("\(formatter.string(from: Date())) · \(event)")
+        preferences.set(Array(events.suffix(40)), forKey: "recoveryEvents")
+    }
+
+    private func observeMemoryPressure() {
+        pressureMonitor?.cancel()
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        let token = generation
+        source.setEventHandler { [weak self] in
+            guard let self, self.generation == token, let pressure = self.pressureMonitor else { return }
+            let critical = pressure.data.contains(.critical)
+            if self.uptime - self.lastPressureTrim < (critical ? 5 : 30) { return }
+            self.lastPressureTrim = self.uptime
+            self.recordTunnelEvent(critical ? "iOS сообщает о критической нехватке памяти" : "Предупреждение iOS о нехватке памяти")
+            self.lifecycleQueue.async { H2TTrimMemory() }
         }
+        pressureMonitor = source
+        source.resume()
     }
 
     private var recoveryAllowed: Bool {
@@ -1250,8 +1285,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         preferences.set(false, forKey: "fullTunnel")
         preferences.set("", forKey: "activeExitNodeID")
         runtimeServer = controlURL
+        if preferences.bool(forKey: "tunnelSessionOpen") {
+            recordTunnelEvent("Предыдущий сеанс VPN завершился без уведомления iOS об остановке")
+        }
+        preferences.set(true, forKey: "tunnelSessionOpen")
         publish("starting")
         generation += 1
+        observeMemoryPressure()
         let controlGeneration = generation
         controlChannel = nil
         if let pairing = providerConfig[H2TControlChannel.configurationKey] as? Data, pairing.count == 32 {
@@ -1392,6 +1432,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func failStartup(_ error: Error) {
+        recordTunnelEvent("Ошибка запуска VPN")
         publish("error", error: error.localizedDescription)
         generation += 1
         suspendWiFiGateway()
@@ -1412,6 +1453,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.generation += 1
             self.suspendWiFiGateway()
             self.preferences.set("VPN отключён", forKey: "wifiGatewayStatus")
+            self.recordTunnelEvent("iOS остановила VPN · \(String(describing: reason)) · код \(reason.rawValue)")
             self.publish("stopped")
             self.stopPolicyMonitoring()
             self.packetPump?.stop()
@@ -1441,6 +1483,19 @@ private final class H2TPacketFlowPump {
     private let lock = NSLock()
     private var forwarding = false
     private let mtu = 1280
+    private var dropped = 0
+
+    // Throttle logs if the device is sending faster than WireGuard can drain.
+    private func recordDrop(_ count: Int = 1) {
+        lock.lock()
+        let old = dropped
+        dropped += count
+        let total = dropped
+        lock.unlock()
+        if old == 0 || old / 1024 != total / 1024 {
+            NSLog("ZHeadscale: пакетов не передано за сеанс %ld", total)
+        }
+    }
     private var lastInbound = -Double.infinity
 
     func hasRecentInbound(now: TimeInterval) -> Bool {
@@ -1523,7 +1578,7 @@ private final class H2TPacketFlowPump {
                     if result == 0 {
                         self.recordTraffic(sent: Int64(packet.count))
                     } else {
-                        NSLog("ZHeadscale: исходящий пакет отброшен (код %d)", result)
+                        self.recordDrop()
                     }
                 }
             }
@@ -1531,34 +1586,45 @@ private final class H2TPacketFlowPump {
         }
     }
 
-    // WireGuard engine -> iOS. Poll off the main thread; the Go call can block.
+    // Sleep until the first packet or engine shutdown. Read only the packets
+    // already queued, so interactive traffic never waits for a full batch.
     private func sendToSystem() {
-        let buffer = UnsafeMutableRawPointer.allocate(byteCount: mtu, alignment: 8)
-        defer { buffer.deallocate() }
+        let slots = 16
+        let capacity = slots * mtu
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 8)
+        let sizes = UnsafeMutablePointer<Int32>.allocate(capacity: slots)
+        defer { sizes.deallocate(); buffer.deallocate() }
+        let v4 = NSNumber(value: AF_INET)
+        let v6 = NSNumber(value: AF_INET6)
         while isForwarding {
-            // Incoming data and engine shutdown unblock the read immediately.
-            let n = H2TReadPacket(buffer, Int32(mtu), 2_000)
-            if n == 0 { continue } // normal polling timeout
-            if n < 0 {
-                if isForwarding { Thread.sleep(forTimeInterval: 0.05) }
-                continue
-            }
-            let data = Data(bytes: buffer, count: Int(n))
-            // The local developer-service address is reserved for on-device
-            // traffic. Do not accept packets claiming it from a remote peer.
-            if localJIT != nil, H2TLocalJIT.isLocalPeer(data, at: 12) { continue }
-            guard let first = data.first else { continue }
-            let family: Int32
-            switch first >> 4 {
-            case 4: family = AF_INET
-            case 6: family = AF_INET6
-            default: continue
-            }
-            if isForwarding {
-                if flow.writePackets([data], withProtocols: [NSNumber(value: family)]) {
-                    recordTraffic(received: Int64(n))
+            let count = Int(H2TReadPackets(buffer, Int32(capacity), sizes, Int32(slots)))
+            guard (1...slots).contains(count), isForwarding else { return }
+            // This loop can live for days. Drain Objective-C temporaries here,
+            // not when the dispatch work item eventually exits.
+            autoreleasepool {
+                var packets = [Data]()
+                var families = [NSNumber]()
+                packets.reserveCapacity(count)
+                families.reserveCapacity(count)
+                var bytes: Int64 = 0
+                for index in 0..<count {
+                    let length = Int(sizes[index])
+                    guard (20...mtu).contains(length) else { continue }
+                    let src = buffer.advanced(by: index * mtu)
+                    let version = src.load(as: UInt8.self) >> 4
+                    guard version == 4 || (version == 6 && length >= 40) else { continue }
+                    // NE may retain a packet after writePackets returns.
+                    let data = Data(bytes: src, count: length)
+                    if localJIT != nil, H2TLocalJIT.isLocalPeer(data, at: 12) { continue }
+                    packets.append(data)
+                    families.append(version == 4 ? v4 : v6)
+                    bytes += Int64(length)
+                }
+                guard !packets.isEmpty, isForwarding else { return }
+                if flow.writePackets(packets, withProtocols: families) {
+                    recordTraffic(received: bytes)
                 } else {
-                    NSLog("ZHeadscale: iOS отклонила входящий пакет")
+                    recordDrop(packets.count)
                 }
             }
         }

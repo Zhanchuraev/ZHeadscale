@@ -8,11 +8,11 @@ import "C"
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/netip"
 	neturl "net/url"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -201,31 +201,30 @@ func H2TInjectPacket(data unsafe.Pointer, length C.int) C.int {
 	return 0
 }
 
-//export H2TReadPacket
-func H2TReadPacket(destination unsafe.Pointer, capacity, timeoutMS C.int) C.int {
-	if destination == nil || capacity <= 0 || capacity > 9000 || timeoutMS < 1 || timeoutMS > 5000 {
+//export H2TReadPackets
+func H2TReadPackets(destination unsafe.Pointer, capacity C.int, sizes unsafe.Pointer, slots C.int) C.int {
+	if destination == nil || sizes == nil || slots < 1 || slots > 16 {
 		return -1
 	}
-	h2tMu.Lock()
-	r := h2t
-	h2tMu.Unlock()
+	r := activeRuntime()
 	if r == nil {
 		return -2
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, time.Duration(timeoutMS)*time.Millisecond)
-	defer cancel()
-	data, err := r.bridge.NextToOS(ctx)
-	if errors.Is(err, context.DeadlineExceeded) {
-		return 0
+	if int(capacity) != int(slots)*r.bridge.MTU() || uintptr(sizes)%unsafe.Alignof(int32(0)) != 0 {
+		return -1
 	}
+	n, err := r.bridge.ReadBatchToOS(r.ctx, unsafe.Slice((*byte)(destination), int(capacity)),
+		unsafe.Slice((*int32)(sizes), int(slots)))
 	if err != nil {
 		return -3
 	}
-	if len(data) > int(capacity) {
-		return -4
-	}
-	copy(unsafe.Slice((*byte)(destination), int(capacity)), data)
-	return C.int(len(data))
+	return C.int(n)
+}
+
+//export H2TTrimMemory
+func H2TTrimMemory() {
+	// The provider calls this off its main queue and only on OS pressure.
+	debug.FreeOSMemory()
 }
 
 //export H2TStop

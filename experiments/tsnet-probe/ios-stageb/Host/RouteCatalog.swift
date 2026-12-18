@@ -165,4 +165,14 @@ struct H2TSourceList: Decodable, Identifiable {
     let domains: [String]
     let routes: [String]
     var id: String { key }
+
+    // Go encodes a nil slice as null for lists containing only one type.
+    private enum CodingKeys: String, CodingKey { case key, name, domains, routes }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        name = try c.decode(String.self, forKey: .name)
+        domains = try c.decodeIfPresent([String].self, forKey: .domains) ?? []
+        routes = try c.decodeIfPresent([String].self, forKey: .routes) ?? []
+    }
 }

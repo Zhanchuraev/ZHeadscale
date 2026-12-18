@@ -30,6 +30,7 @@ type Bridge struct {
 	name      string
 	fromOS    chan []byte
 	toOS      chan []byte
+	spare     chan []byte
 	done      chan struct{}
 	once      sync.Once
 	received  atomic.Uint64
@@ -48,7 +49,7 @@ func New(name string, mtu, queueDepth int) (*Bridge, error) {
 	if queueDepth < 1 || queueDepth > 4096 {
 		return nil, errors.New("queue depth must be between 1 and 4096")
 	}
-	return &Bridge{name: name, mtu: mtu, fromOS: make(chan []byte, queueDepth), toOS: make(chan []byte, queueDepth), done: make(chan struct{})}, nil
+	return &Bridge{name: name, mtu: mtu, fromOS: make(chan []byte, queueDepth), toOS: make(chan []byte, queueDepth), spare: make(chan []byte, min(queueDepth, 64)), done: make(chan struct{})}, nil
 }
 
 func (b *Bridge) Name() string { return b.name }
@@ -82,6 +83,28 @@ func (b *Bridge) ensureOpen() error {
 	}
 }
 
+// Only recycle after the consumer has copied the data. A bounded free list
+// avoids retaining a high-water allocation per CPU in a network extension.
+// Buffers returned by NextToOS belong to the caller and never go back here.
+func (b *Bridge) clonePacket(p []byte) []byte {
+	var dst []byte
+	select {
+	case dst = <-b.spare:
+	default:
+		dst = make([]byte, b.mtu)
+	}
+	dst = dst[:len(p)]
+	copy(dst, p)
+	return dst
+}
+
+func (b *Bridge) release(p []byte) {
+	select {
+	case b.spare <- p[:0]:
+	default:
+	}
+}
+
 // InjectFromOS is called with packet-tunnel traffic headed into Tailscale.
 // It makes a defensive copy because OS-provided packet buffers are reusable.
 func (b *Bridge) InjectFromOS(packet []byte) error {
@@ -92,14 +115,16 @@ func (b *Bridge) InjectFromOS(packet []byte) error {
 		b.invalid.Add(1)
 		return ErrInvalidPacket
 	}
-	p := append([]byte(nil), packet...)
+	p := b.clonePacket(packet)
 	select {
 	case <-b.done:
+		b.release(p)
 		return ErrClosed
 	case b.fromOS <- p:
 		b.received.Add(1)
 		return nil
 	default:
+		b.release(p)
 		b.queueFull.Add(1)
 		return ErrBackpressure
 	}
@@ -119,6 +144,7 @@ func (b *Bridge) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
 		return 0, ErrClosed
 	case p = <-b.fromOS:
 	}
+	defer b.release(p)
 	if offset > len(bufs[0]) || len(p) > len(bufs[0])-offset {
 		return 0, io.ErrShortBuffer
 	}
@@ -145,13 +171,15 @@ func (b *Bridge) Write(bufs [][]byte, offset int) (int, error) {
 			b.invalid.Add(1)
 			return i, fmt.Errorf("packet %d: %w", i, ErrInvalidPacket)
 		}
-		packet := append([]byte(nil), p...)
+		packet := b.clonePacket(p)
 		select {
 		case <-b.done:
+			b.release(packet)
 			return i, ErrClosed
 		case b.toOS <- packet:
 			b.sent.Add(1)
 		default:
+			b.release(packet)
 			b.queueFull.Add(1)
 			return i, ErrBackpressure
 		}
@@ -172,4 +200,32 @@ func (b *Bridge) NextToOS(ctx context.Context) ([]byte, error) {
 	case p := <-b.toOS:
 		return p, nil
 	}
+}
+
+// ReadBatchToOS blocks only for the first packet. Each subsequent slot is
+// filled only if a packet is already queued. Cancellation or Close wakes an
+// idle reader without a per-packet timer. Never retain the foreign buffers.
+func (b *Bridge) ReadBatchToOS(ctx context.Context, slab []byte, sizes []int32) (int, error) {
+	if len(sizes) == 0 || len(sizes) > len(slab)/b.mtu {
+		return 0, io.ErrShortBuffer
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	packet, err := b.NextToOS(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for i := range sizes {
+		if i != 0 {
+			select {
+			case packet = <-b.toOS:
+			default:
+				return i, nil
+			}
+		}
+		sizes[i] = int32(copy(slab[i*b.mtu:(i+1)*b.mtu], packet))
+		b.release(packet)
+	}
+	return len(sizes), nil
 }

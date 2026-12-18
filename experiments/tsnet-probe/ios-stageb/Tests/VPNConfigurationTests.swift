@@ -262,6 +262,25 @@ struct VPNConfigurationTests {
         precondition(oldAll.routes(confirmed: wide, installed: [], local: [], jit: false) == ["216.239.60.0/24"])
         let incomingBatch = (0..<1030).map { "8.9.\($0 / 256).\($0 % 256)/32" }
         precondition(scoped.routes(confirmed: incomingBatch, installed: [], local: [], jit: false).count == 1024)
+        let large = Array(incomingBatch.prefix(1024))
+        precondition(H2TWiFiRoutes.networkCover(large) == ["8.9.0.0/22"])
+        precondition(H2TWiFiRoutes.networkCover(["8.8.8.1/32", "8.8.8.2/32"]) == ["8.8.8.1/32", "8.8.8.2/32"])
+        precondition(H2TWiFiRoutes.networkCover(["8.8.8.5/32", "8.8.8.4/31", "8.8.8.4/32"]) == ["8.8.8.4/31"])
+        precondition(H2TWiFiRoutes.networkCover(["10.2.0.0/24", "10.2.1.0/24"]).count == 2)
+        // Every possible subset of a /29, including holes and mixed-size covers.
+        for mask in 0..<256 {
+            let hosts = (0..<8).filter { mask & (1 << $0) != 0 }.map { "9.9.9.\($0)/32" }
+            let cover = H2TWiFiRoutes.networkCover(Array(hosts.reversed()))
+            for n in 0...8 {
+                let routed = H2TWiFiRoutes.matchedExternal("9.9.9.\(n)", in: cover) != nil
+                precondition(routed == (mask & (1 << n) != 0))
+            }
+        }
+        let sample = #"{"ok":true,"siteCatalog":[{"key":"1","name":"Domain","domains":["video.example"],"routes":null},{"key":"2","name":"IP","domains":null,"routes":["8.8.8.8/32"]}]}"#
+        let feed = try JSONDecoder().decode(H2TSourceReply.self, from: Data(sample.utf8))
+        precondition(feed.siteCatalog?.first?.domains == ["video.example"])
+        precondition(feed.siteCatalog?.last?.domains.isEmpty == true)
+        precondition(feed.siteCatalog?.first?.routes.isEmpty == true)
         try testSiteCatalog()
         print("Independent publication, scoped public sources, LAN reception, legacy and JIT exclusions passed")
         print("Headscale standalone preferences, override expiration and registration messaging passed")

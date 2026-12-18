@@ -1,4 +1,4 @@
-# ZHeadscale 0.22.0 · сборка 35
+# ZHeadscale 0.22.1 · сборка 36
 
 ## Маршруты без Exit Node
 

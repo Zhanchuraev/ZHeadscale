@@ -131,3 +131,102 @@ func TestConstruction(t *testing.T) {
 		}
 	}
 }
+
+func TestReadBatchToOS(t *testing.T) {
+	b := newBridge(t, 8)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	dst := make([]byte, b.MTU()*2)
+	var sizes [2]int32
+	v4, v6 := ipv4(), ipv6()[:40]
+	v4[19], v6[39] = 77, 88
+	if n, err := b.Write([][]byte{v4, v6, v4}, 0); n != 3 || err != nil {
+		t.Fatal(n, err)
+	}
+	v4[19] = 99
+	if _, err := b.ReadBatchToOS(ctx, dst[:len(dst)-1], sizes[:]); !errors.Is(err, io.ErrShortBuffer) {
+		t.Fatal(err)
+	}
+	if n, err := b.ReadBatchToOS(ctx, dst, sizes[:]); n != 2 || err != nil || sizes != [2]int32{60, 40} || dst[19] != 77 || dst[b.MTU()+39] != 88 {
+		t.Fatal(n, err, sizes)
+	}
+	if n, err := b.ReadBatchToOS(ctx, dst, sizes[:]); n != 1 || err != nil || dst[19] != 77 {
+		t.Fatal(n, err)
+	}
+	for _, stop := range []bool{false, true} {
+		child, done := context.WithCancel(ctx)
+		got := make(chan error, 1)
+		go func() { _, err := b.ReadBatchToOS(child, dst, sizes[:]); got <- err }()
+		want := context.Canceled
+		if stop {
+			_ = b.Close()
+			want = ErrClosed
+		} else {
+			done()
+		}
+		select {
+		case e := <-got:
+			if !errors.Is(e, want) {
+				t.Fatalf("stop %t: %v", stop, e)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("reader stuck on shutdown")
+		}
+		done()
+	}
+}
+
+func TestBatchReuseAndIsolation(t *testing.T) {
+	b := newBridge(t, 256)
+	src, dst := ipv4(), make([]byte, b.MTU()*16)
+	sizes := make([]int32, 16)
+	ctx := context.Background()
+	for i := range 2048 {
+		for k := range sizes {
+			src[10] = byte(i + k)
+			if _, err := b.Write([][]byte{src}, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n, err := b.ReadBatchToOS(ctx, dst, sizes)
+		if err != nil || n != 16 {
+			t.Fatal(n, err)
+		}
+		for k := range sizes {
+			if sizes[k] != int32(len(src)) || dst[k*b.MTU()+10] != byte(i+k) {
+				t.Fatalf("damaged at %d, %d", i, k)
+			}
+		}
+	}
+	if len(b.spare) > 64 || b.Stats().SentToOS != 32768 {
+		t.Fatal("bad buffer counts")
+	}
+}
+
+func BenchmarkExtensionTransfer(b *testing.B) {
+	q, err := New("test", 1280, 256)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer q.Close()
+	p := make([]byte, 1280)
+	p[0] = 0x45
+	batch := make([][]byte, 16)
+	for i := range batch {
+		batch[i] = p
+	}
+	buf := make([]byte, len(p)*len(batch))
+	sizes := make([]int32, len(batch))
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.SetBytes(int64(len(buf)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := q.Write(batch, 0); err != nil {
+			b.Fatal(err)
+		}
+		if n, err := q.ReadBatchToOS(ctx, buf, sizes); n != len(batch) || err != nil {
+			b.Fatal(n, err)
+		}
+	}
+}
