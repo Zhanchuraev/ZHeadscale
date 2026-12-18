@@ -13,6 +13,12 @@ struct TunnelNetworkSettingsTests {
         precondition(split.ipv4Settings?.includedRoutes?.first?.destinationAddress == "100.64.0.0")
         let received = ["192.168.10.0/24", "10.12.0.0/16", "8.8.8.8/32", "8.8.8.8/32",
                         "0.0.0.0/0", "100.65.1.2/32", "127.0.0.1/32", "10.7.0.0/16", "8.8.8.1/24"]
+        let splitSites = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
+            dnsServers: [], dnsDomains: ["mesh.example"], magicDNS: true,
+            siteDomains: ["video.example", "video.example", "."])
+        precondition(splitSites.dnsSettings?.matchDomains == ["mesh.example", "video.example"])
+        precondition(splitSites.dnsSettings?.searchDomains == ["mesh.example"])
+        precondition(splitSites.dnsSettings?.matchDomainsNoSearch == true)
         let selected = h2tTunnelSettings(ipv4: "100.101.102.10", fullTunnel: false,
             dnsServers: [], dnsDomains: [], magicDNS: false, localJIT: true,
             localWiFiPrefix: "192.168.10.0/24", incomingRoutes: received)

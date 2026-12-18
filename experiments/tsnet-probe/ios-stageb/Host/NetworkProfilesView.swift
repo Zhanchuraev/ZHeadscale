@@ -11,6 +11,8 @@ struct H2TSelectedRoutes: Equatable {
     var acceptLAN: Bool
     var acceptExternal: Bool
     var sourceIDs: Set<String>
+    var selectedLists: [String: [String]]
+    var readers: Set<String>
     var sharePublic: Bool
     var lists: [H2TSiteList]
     fileprivate(set) var projection = ""
@@ -23,6 +25,8 @@ struct H2TSelectedRoutes: Equatable {
         acceptLAN = policy.lan || policy.legacyAll
         acceptExternal = policy.usesExternal && ownerID == policy.ownerID
         sourceIDs = acceptExternal ? Set(policy.sourceIDs) : []
+        selectedLists = acceptExternal ? policy.siteKeys : [:]
+        readers = ownerID == policy.ownerID ? Set(policy.readers) : []
         sharePublic = values?["sharePublic"] as? Bool ?? false
         lists = catalog ?? H2TRouteCatalog.restore(nil, legacy: values?["publicRoutes"] as? String ?? "")
     }
@@ -42,6 +46,14 @@ struct H2TSelectedRoutes: Equatable {
             guard scope != nil, !ownerID.isEmpty, !sourceIDs.isEmpty, sourceIDs.count <= 64, !sourceIDs.contains(ownerID), !sourceIDs.contains("") else {
                 throw H2TProfileUIError("Подключитесь к VPN и выберите от 1 до 64 источников внешних маршрутов.")
             }
+        }
+        if acceptExternal {
+            guard selectedLists.count <= 8, selectedLists.allSatisfy({ sourceIDs.contains($0.key) && !$0.value.isEmpty }) else {
+                throw H2TCatalogError("Выберите списки на каждом источнике. Для выборочного приёма доступны до восьми источников.")
+            }
+        }
+        guard readers.isEmpty || (scope != nil && !ownerID.isEmpty && !readers.contains(ownerID) && readers.count <= 64) else {
+            throw H2TCatalogError("Проверьте, кому открыт доступ к спискам.")
         }
         var copy = self
         copy.projection = try H2TRouteCatalog.projection(lists, enabled: sharePublic)
@@ -164,6 +176,9 @@ struct H2TSelectedRoutesView: View {
     @State private var formError = ""
     @State private var editing: H2TSiteList?
     @State private var removing: H2TSiteList?
+    @State private var remoteLists: [String: [H2TSourceList]] = [:]
+    @State private var querying: Set<String> = []
+    @State private var listErrors: [String: String] = [:]
 
     private var locked: Bool {
         vpn.busy || vpn.savingAutoConnect || vpn.retryingConnection ||
@@ -220,6 +235,8 @@ struct H2TSelectedRoutesView: View {
             confirmation = false
             editing = nil
             removing = nil
+            remoteLists.removeAll()
+            listErrors.removeAll()
             let edited = draft != saved
             saved = value
             draft = value
@@ -283,8 +300,69 @@ struct H2TSelectedRoutesView: View {
 
     private func selection(_ id: String) -> Binding<Bool> {
         Binding(get: { draft.sourceIDs.contains(id) }, set: { on in
-            if on { draft.sourceIDs.insert(id) } else { draft.sourceIDs.remove(id) }
+            if on { draft.sourceIDs.insert(id) } else {
+                draft.sourceIDs.remove(id)
+                draft.selectedLists.removeValue(forKey: id)
+            }
         })
+    }
+
+    private func fetchLists(_ id: String) {
+        guard !querying.contains(id), let server, server == vpn.routeSettingsServer else { return }
+        querying.insert(id)
+        listErrors.removeValue(forKey: id)
+        let identity = draft.ownerID
+        Task { @MainActor in
+            defer { querying.remove(id) }
+            do {
+                let found = try await vpn.fetchLists(peer: id, server: server)
+                guard server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                remoteLists[id] = found
+                if found.isEmpty { listErrors[id] = "У источника нет активных списков." }
+            } catch { listErrors[id] = error.localizedDescription }
+        }
+    }
+
+    private func listSwitch(_ id: String, _ key: String) -> Binding<Bool> {
+        Binding(get: { draft.selectedLists[id]?.contains(key) == true }, set: { on in
+            var keys = Set(draft.selectedLists[id] ?? [])
+            if on { keys.insert(key) } else { keys.remove(key) }
+            draft.selectedLists[id] = keys.sorted()
+        })
+    }
+
+    @ViewBuilder private func remoteChoices(_ device: H2TDevice) -> some View {
+        let id = device.id
+        let picked = draft.selectedLists[id]
+        let rows = remoteLists[id] ?? []
+        DisclosureGroup {
+            Toggle("Все маршруты источника", isOn: Binding(get: { draft.selectedLists[id] == nil }, set: { all in
+                if all { draft.selectedLists.removeValue(forKey: id) }
+                else { draft.selectedLists[id] = []; fetchLists(id) }
+            }))
+            if picked != nil {
+                ForEach(rows) { item in
+                    Toggle(isOn: listSwitch(id, item.key)) {
+                        Text(item.name)
+                        Text("Домены \(item.domains.count) · IPv4 \(item.routes.count)")
+                    }
+                    DisclosureGroup("Домены и сети · " + item.name) {
+                        ForEach(item.domains + item.routes, id: \.self) { text in
+                            Text(text).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                }
+                ForEach((picked ?? []).filter { key in !rows.contains { $0.key == key } }, id: \.self) { key in
+                    Toggle("Сохранённый список · " + String(key.prefix(6)), isOn: listSwitch(id, key))
+                }
+            }
+            if let message = listErrors[id] { Text(message).font(.footnote).foregroundStyle(.secondary) }
+            Button(querying.contains(id) ? "Загрузка…" : "Обновить списки") { fetchLists(id) }
+                .disabled(querying.contains(id) || !device.online)
+        } label: {
+            LabeledContent("Списки и DNS", value: picked == nil ? "Все маршруты" : "Выбрано \(picked?.count ?? 0)")
+        }
+        .onAppear { if picked != nil && remoteLists[id] == nil && device.online { fetchLists(id) } }
     }
 
     private var receive: some View {
@@ -306,13 +384,14 @@ struct H2TSelectedRoutesView: View {
                                         Text(device.address + (device.online ? "" : " · не в сети"))
                                             .foregroundStyle(.secondary)
                                     }
+                                    if draft.sourceIDs.contains(device.id) { remoteChoices(device) }
                                 }
                                 ForEach(draft.sourceIDs.subtracting(sources.map(\.id)).sorted(), id: \.self) { id in
                                     Toggle("Недоступный узел · " + id, isOn: selection(id))
                                 }
                                 Button("Обновить список") { vpn.refreshDevices() }
                             } footer: {
-                                Text("Выберите один или несколько источников. Если источник отключится, его адреса снова будут открываться обычным путём.")
+                                Text("Для выбора по имени раскройте «Списки и DNS» и отключите «Все маршруты источника». Имена и поддомены проверяются через выбранный источник. Если он недоступен, может использоваться обычный путь.")
                             }
                         }.navigationTitle("Источники")
                     } label: {
@@ -372,6 +451,22 @@ struct H2TSelectedRoutesView: View {
         Section {
             Toggle("Публиковать маршруты", isOn: $draft.sharePublic)
                 .disabled(!draft.sharePublic && !draft.lists.contains(where: \.selected))
+            if !draft.lists.isEmpty && !draft.ownerID.isEmpty {
+                NavigationLink {
+                    Form {
+                        Section {
+                            ForEach(sources) { device in
+                                Toggle(device.title, isOn: Binding(get: { draft.readers.contains(device.id) }, set: { on in
+                                    if on { draft.readers.insert(device.id) } else { draft.readers.remove(device.id) }
+                                }))
+                            }
+                            if !draft.readers.isEmpty { Button("Закрыть доступ всем") { draft.readers.removeAll() } }
+                        } footer: {
+                            Text("Только во время публикации. Выбранные устройства смогут видеть активные списки, запрашивать DNS и обнаруживать поддомены. Новые адреса могут потребовать одобрения Headscale.")
+                        }
+                    }.navigationTitle("Доступ к спискам")
+                } label: { LabeledContent("Доступ к спискам", value: draft.readers.isEmpty ? "Закрыт" : "\(draft.readers.count)") }
+            }
             if !draft.lists.isEmpty {
                 LabeledContent("Выбрано списков", value: String(draft.lists.filter(\.selected).count))
             }

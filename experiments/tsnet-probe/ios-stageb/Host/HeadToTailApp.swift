@@ -1176,6 +1176,13 @@ final class H2TVPNController: ObservableObject {
         return routes.summary
     }
 
+    func fetchLists(peer: String, server: String) async throws -> [H2TSourceList] {
+        let data = try await taildropMessage(["action":"siteCatalog", "value":peer], server: server, ip: connectedIP)
+        let response = try JSONDecoder().decode(H2TSourceReply.self, from: data)
+        guard response.ok else { throw H2TCatalogError(response.error ?? "Источник недоступен.") }
+        return response.siteCatalog ?? []
+    }
+
     func saveSelectedRoutes(_ request: H2TSelectedRoutes, replacing original: H2TSelectedRoutes,
                             server: String) -> String {
         guard !busy, !savingAutoConnect, !retryingConnection,
@@ -1198,16 +1205,26 @@ final class H2TVPNController: ObservableObject {
                         guard checked.sourceIDs.isSubset(of: available) else {
                             return "Источник недоступен. Обновите список устройств."
                         }
-                        entries[scope] = ["peers": checked.sourceIDs.sorted(), "owner": [checked.ownerID]]
-                    } else if original.acceptExternal {
-                        entries.removeValue(forKey: scope)
                     }
+                    if checked.acceptExternal || !checked.readers.isEmpty {
+                        var entry = ["owner": [checked.ownerID], "readers": checked.readers.sorted()]
+                        if checked.acceptExternal {
+                            entry["peers"] = checked.sourceIDs.sorted()
+                            for (id, keys) in checked.selectedLists { entry["lists." + id] = keys }
+                        }
+                        entries[scope] = entry
+                    } else { entries.removeValue(forKey: scope) }
                     if entries.isEmpty { values.removeValue(forKey: "routeSources") }
                     else { values["routeSources"] = entries }
                 }
             }
             values["sharePublic"] = checked.sharePublic
             values["publicRoutes"] = checked.projection
+            var exported = [String: [String]]()
+            if checked.sharePublic {
+                for list in checked.lists where list.selected { exported[list.name] = list.entries.filter { !$0.contains(":") } }
+            }
+            values["siteLists"] = exported
             let data = try PropertyListEncoder().encode(checked.lists)
             let result = saveGateway(values)
             if result.isEmpty { preferences.set(data, forKey: H2TRouteCatalog.key) }

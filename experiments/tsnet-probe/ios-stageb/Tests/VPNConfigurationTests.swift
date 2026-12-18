@@ -218,7 +218,7 @@ struct VPNConfigurationTests {
         var sites = wiredPrefs.stored
         sites["acceptRoutes"] = false
         sites["acceptLAN"] = false
-        sites["routeSources"] = [key: ["peers": ["router", "office"], "owner": ["phone"]]]
+        sites["routeSources"] = [key: ["peers": ["router", "office"], "owner": ["phone"], "lists.router": ["video"], "readers": ["office"]]]
         host.set(sites, forKey: "wifiGatewaySettings")
         let scopedData = try H2TVPNPreferences(from: host).encode()
         try PropertyListDecoder().decode(H2TVPNPreferences.self, from: scopedData).install(in: tunnel)
@@ -228,6 +228,8 @@ struct VPNConfigurationTests {
         precondition(!scopedGateway.receivePolicy(scope: otherProfile).enabled)
         precondition(!scopedGateway.receivePolicy(scope: nil).enabled)
         let scoped = scopedGateway.receivePolicy(scope: key)
+        precondition(scoped.siteKeys == ["router": ["video"]] && scoped.readers == ["office"])
+        precondition(scopedGateway.receivePolicy(scope: otherServer).readers.isEmpty)
         precondition(scoped.usesExternal && scoped.sourceIDs == ["router", "office"] && !scoped.lan && !scoped.legacyAll)
         var withoutExternal = sites
         withoutExternal["acceptLAN"] = true

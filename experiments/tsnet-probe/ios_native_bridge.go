@@ -43,6 +43,7 @@ type h2tRuntime struct {
 	gatewayEpoch atomic.Uint64
 	gatewayLease *time.Timer // protected by gatewayMu
 	taildrop     taildropStore
+	sites        siteState
 }
 
 var (
@@ -139,6 +140,7 @@ func H2TStartAsync(control, hostname, stateDir, authKey *C.char) C.int {
 		}
 		if ctx.Err() == nil {
 			r.update("connected", "", ips, len(status.Peer))
+			go r.serveSites()
 		}
 	}()
 	return 0
@@ -147,6 +149,7 @@ func H2TStartAsync(control, hostname, stateDir, authKey *C.char) C.int {
 //export H2TSuspendGateway
 func H2TSuspendGateway() {
 	if runtime := activeRuntime(); runtime != nil {
+		runtime.sites.table.Store(nil)
 		runtime.gatewayEpoch.Add(1)
 		if runtime.gateway.Swap(nil) == nil {
 			return

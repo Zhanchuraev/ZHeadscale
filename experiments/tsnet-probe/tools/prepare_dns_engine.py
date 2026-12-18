@@ -79,6 +79,16 @@ def patch_engine_file(relative_path, replacements):
     path.write_text(content, encoding='utf-8')
 
 
+# Attach split DNS only inside this pinned build. Tailscale handles
+# unmatched questions and its standard TCP and UDP DNS transports.
+manager = engine / 'net/dns/manager.go'
+if hashlib.sha256(manager.read_bytes()).hexdigest() != '1bb4e1e72fd5a1ce79f49b89a3af3cc6fe17a82c4eecd295432fd8379bc1feec':
+    raise SystemExit('Tailscale DNS manager changed')
+patch_engine_file('net/dns/manager.go', [
+    ('func (m *Manager) Query(ctx context.Context,', 'var ZHSQuery func(context.Context, []byte) ([]byte, bool)\n\nfunc (m *Manager) Query(ctx context.Context,'),
+    ('\tres, err := m.resolver.Query(ctx, bs, family, from)', '\tif ZHSQuery != nil { if reply, ok := ZHSQuery(ctx, bs); ok { return reply, nil } }\n\tres, err := m.resolver.Query(ctx, bs, family, from)'),
+])
+
 # The custom iOS TUN normally sends subnet packets to the host's network
 # stack. Install a per-instance gate so only the selected subnet is proxied.
 patch_engine_file('tsnet/tsnet.go', [

@@ -92,7 +92,7 @@ func (r *h2tRuntime) configureGateway(ctx context.Context, client *local.Client,
 		} else {
 			g.locals = locals
 			blocked := slices.Concat(g.locals, g.subnets)
-			g.public, g.missing, publicErr = resolvePublicRoutes(ctx, cmd.GatewayPublic, blocked, maxPublishedRoutes-len(g.subnets), lookup)
+			publicErr = r.resolvePublished(ctx, g, cmd, blocked, lookup)
 		}
 	}
 	ticket := &wifiGateway{}
@@ -223,7 +223,7 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 		return []string{}, "", errors.New("Настройки маршрутов ещё не подтверждены")
 	}
 	own := strings.Join(routeNames(g.public), ",")
-	if !g.accept || !cmd.receivesRoutes() {
+	if !g.accept || !cmd.receivesRoutes() || cmd.Action == "wifiGateway" && len(cmd.SiteKeys) > 0 {
 		return []string{}, own, nil
 	}
 	locals, err := localExclusions(cmd.GatewayLAN)
@@ -241,8 +241,13 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 		}
 	}
 	routes := incomingFromPeers(st, blocked, cmd)
+	routes, table := r.selectedSites(ctx, st, cmd, routes)
 	if r.gateway.Load() != g || r.ctx.Err() != nil || ctx.Err() != nil {
 		return []string{}, "", errors.New("Сеть изменилась во время проверки маршрутов")
+	}
+	if cmd.Action == "incomingRoutes" {
+		if st.ExitNodeStatus != nil {table=nil}
+		r.sites.table.Store(table)
 	}
 	return routes, own, nil
 }
@@ -251,6 +256,9 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	reply := h2tReply{IncomingRoutes: []string{}}
 	write := cmd.Action == "wifiGateway"
 	if write {
+		if len(cmd.SiteKeys) == 0 {
+			r.sites.table.Store(nil)
+		}
 		if err := r.configureGateway(ctx, client, cmd, lookup); err != nil {
 			reply.Error = err.Error()
 			var partial publicRoutesUnavailable
@@ -267,6 +275,9 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	if err != nil && !write {
 		reply.Error = err.Error()
 		return reply
+	}
+	if !write && err == nil {
+		reply.SiteDomains = r.sites.table.Load().Domains()
 	}
 	if reply.PublicUnavailable {
 		reply.PublicRoutes = ""

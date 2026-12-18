@@ -153,3 +153,16 @@ enum H2TRouteCatalog {
         return entries.joined(separator: ",")
     }
 }
+
+struct H2TSourceReply: Decodable {
+    let ok: Bool
+    let error: String?
+    let siteCatalog: [H2TSourceList]?
+}
+struct H2TSourceList: Decodable, Identifiable {
+    let key: String
+    let name: String
+    let domains: [String]
+    let routes: [String]
+    var id: String { key }
+}

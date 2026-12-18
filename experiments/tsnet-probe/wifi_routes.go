@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"headtotail.dev/stagea/internal/peerfeed"
 	"net/netip"
 	"slices"
 	"strings"
@@ -9,7 +10,13 @@ import (
 
 // The tunnel pins user-selected routes to the current physical interface.
 // This immutable snapshot controls both the advertisement and packet forwarding.
+type gatewaySites struct {
+	owner, link, scope string
+	readers            []string
+	lists              []peerfeed.List
+}
 type wifiGateway struct {
+	site    *gatewaySites
 	subnets []netip.Prefix
 	locals  []netip.Prefix
 	public  []netip.Prefix

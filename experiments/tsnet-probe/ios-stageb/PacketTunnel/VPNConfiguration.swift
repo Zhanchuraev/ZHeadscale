@@ -146,6 +146,8 @@ struct H2TReceivePolicy: Equatable {
     var lan = false
     var sourceIDs: [String] = []
     var ownerID = ""
+    var siteKeys: [String: [String]] = [:]
+    var readers: [String] = []
 
     var usesExternal: Bool { !sourceIDs.isEmpty && !ownerID.isEmpty && !sourceIDs.contains(ownerID) && !sourceIDs.contains("") && sourceIDs.count <= 64 }
     var enabled: Bool { legacyAll || lan || usesExternal }
@@ -186,6 +188,7 @@ struct H2TVPNPreferences: Codable, Equatable {
         let routeSources: [String: [String: [String]]]?
         let sharePublic: Bool?
         let publicRoutes: String?
+        let siteLists: [String: [String]]?
 
         init(_ value: [String: Any]) {
             enabled = value["enabled"] as? Bool ?? false
@@ -202,6 +205,7 @@ struct H2TVPNPreferences: Codable, Equatable {
             routeSources = value["routeSources"] as? [String: [String: [String]]]
             sharePublic = value["sharePublic"] as? Bool
             publicRoutes = value["publicRoutes"] as? String
+            siteLists = value["siteLists"] as? [String: [String]]
             exitPausedAt = exit ? nil : value["exitPausedAt"] as? Date
         }
 
@@ -217,6 +221,7 @@ struct H2TVPNPreferences: Codable, Equatable {
             if let routeSources { data["routeSources"] = routeSources }
             if let sharePublic { data["sharePublic"] = sharePublic }
             if let publicRoutes { data["publicRoutes"] = publicRoutes }
+            if let siteLists { data["siteLists"] = siteLists }
             if let exitPausedAt { data["exitPausedAt"] = exitPausedAt }
             return data
         }
@@ -226,8 +231,14 @@ struct H2TVPNPreferences: Codable, Equatable {
             if acceptRoutes == true && acceptLAN == nil && routeSources == nil {
                 return H2TReceivePolicy(legacyAll: true)
             }
-            return H2TReceivePolicy(lan: acceptLAN == true, sourceIDs: source?["peers"] ?? [],
-                                    ownerID: source?["owner"]?.first ?? "")
+            let ids = source?["peers"] ?? []
+            var selections = [String: [String]]()
+            for id in ids {
+                if let keys = source?["lists." + id] { selections[id] = keys }
+            }
+            return H2TReceivePolicy(lan: acceptLAN == true, sourceIDs: ids,
+                                    ownerID: source?["owner"]?.first ?? "",
+                                    siteKeys: selections, readers: source?["readers"] ?? [])
         }
 
         // Changing a selected address or the receive flag must not pause a

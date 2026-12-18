@@ -36,7 +36,7 @@ struct H2TLocalJIT {
 }
 
 // Route and DNS configuration for split-tunnel and IPv4 exit-node modes.
-func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dnsDomains: [String], magicDNS: Bool, localJIT: Bool = false, allowLocalNetwork: Bool = false, localWiFiPrefix: String? = nil, useNetworkDNSInSplitTunnel: Bool = false, incomingRoutes: [String] = []) -> NEPacketTunnelNetworkSettings {
+func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dnsDomains: [String], magicDNS: Bool, localJIT: Bool = false, allowLocalNetwork: Bool = false, localWiFiPrefix: String? = nil, useNetworkDNSInSplitTunnel: Bool = false, incomingRoutes: [String] = [], siteDomains: [String] = []) -> NEPacketTunnelNetworkSettings {
     let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
     settings.mtu = 1280
     let addresses = localJIT ? [ipv4, H2TLocalJIT.interfaceAddress] : [ipv4]
@@ -84,6 +84,15 @@ func h2tTunnelSettings(ipv4: String, fullTunnel: Bool, dnsServers: [String], dns
         let dns = NEDNSSettings(servers: servers)
         dns.matchDomains = [""]
         dns.searchDomains = dnsDomains
+        settings.dnsSettings = dns
+    } else if !siteDomains.isEmpty {
+        // Match only the user's choices. Do not turn public domains into
+        // search suffixes or force unrelated DNS through a public resolver.
+        let dns = NEDNSSettings(servers: ["100.100.100.100"])
+        let privateNames = useNetworkDNSInSplitTunnel ? [] : dnsDomains
+        dns.matchDomains = Array(Set(privateNames + siteDomains).subtracting(["", "."])).sorted()
+        dns.searchDomains = privateNames
+        dns.matchDomainsNoSearch = true
         settings.dnsSettings = dns
     } else if !useNetworkDNSInSplitTunnel && !dnsDomains.isEmpty && (magicDNS || !dnsServers.isEmpty) {
         let dns = NEDNSSettings(servers: magicDNS ? ["100.100.100.100"] : dnsServers)

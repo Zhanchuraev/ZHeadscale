@@ -130,6 +130,9 @@ func (r *h2tRuntime) managementSnapshot(ctx context.Context) h2tSnapshot {
 }
 
 type h2tCommand struct {
+	SiteKeys    map[string][]string `json:"siteKeys"`
+	SiteLists   map[string][]string `json:"siteLists"`
+	SiteReaders []string            `json:"siteReaders"`
 	taildropFields
 	Action           string   `json:"action"`
 	Value            string   `json:"value"`
@@ -144,6 +147,8 @@ type h2tCommand struct {
 	RouteOwnerID     string   `json:"routeOwnerID,omitempty"`
 }
 type h2tReply struct {
+	SiteDomains        []string       `json:"siteDomains,omitempty"`
+	SiteCatalog        any            `json:"siteCatalog,omitempty"`
 	OK                 bool           `json:"ok"`
 	Error              string         `json:"error,omitempty"`
 	Snapshot           h2tSnapshot    `json:"snapshot"`
@@ -220,6 +225,15 @@ func H2TManageJSON(raw *C.char) *C.char {
 			return fail(err)
 		}
 		switch cmd.Action {
+		case "siteCatalog":
+			lists, err := r.siteCatalog(ctx, lc, cmd.Value)
+			if err != nil {
+				return fail(errors.New("Нет доступа к спискам. Проверьте разрешение на источнике и обновите его версию."))
+			}
+			reply.SiteCatalog = lists
+			reply.OK = true
+			data, _ := json.Marshal(reply)
+			return C.CString(string(data))
 		case "wifiGateway", "incomingRoutes":
 			reply = r.gatewayCommand(ctx, lc, cmd, physicalLookup(cmd.GatewayInterface))
 			data, _ := json.Marshal(reply)
