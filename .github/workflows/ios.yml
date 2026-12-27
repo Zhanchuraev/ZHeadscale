@@ -12,6 +12,11 @@ on:
       - 'internal/packetbridge/**'
   workflow_dispatch:
     inputs:
+      use_intel_mac:
+        description: Use standard Intel macOS 26 when Apple Silicon runners are full
+        required: false
+        type: boolean
+        default: false
       use_standard_mac:
         description: Build on the standard macOS 26 pool if the Xcode 27 pool is busy
         required: false
@@ -22,12 +27,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: zheadscale-0.24.0-${{ inputs.use_standard_mac && 'standard' || 'xcode27' }}
+  group: zheadscale-0.24.0-${{ inputs.use_intel_mac && 'intel' || inputs.use_standard_mac && 'standard' || 'xcode27' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    runs-on: ${{ inputs.use_standard_mac && 'macos-26' || 'xcode-27' }}
+    runs-on: ${{ inputs.use_intel_mac && 'macos-26-intel' || inputs.use_standard_mac && 'macos-26' || 'xcode-27' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

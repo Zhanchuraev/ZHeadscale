@@ -1218,7 +1218,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.setRecoveryStatus(outcome.status, event: event)
                 if outcome.exitUnavailable {
                     self.sampleIncident("Узел выхода недоступен")
-                } else if outcome.healthy {
+                } else if outcome.healthy || (health?.named == "ok" && !hostFailed) {
+                    // A cloud-only tailnet may have no peer available for a
+                    // full tunnel health check. DNS/HTTPS is still back.
                     self.sampleIncident(nil)
                 } else if let health, health.complete, !hostOK, !recentInbound {
                     if health.named == "dnsFailed" { self.sampleIncident("Не удаётся получить ответ DNS") }
