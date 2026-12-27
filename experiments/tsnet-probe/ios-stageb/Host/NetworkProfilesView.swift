@@ -12,6 +12,7 @@ struct H2TSelectedRoutes: Equatable {
     var acceptExternal: Bool
     var sourceIDs: Set<String>
     var selectedLists: [String: [String]]
+    var standby: [String: String]
     var readers: Set<String>
     var sharePublic: Bool
     var lists: [H2TSiteList]
@@ -26,6 +27,7 @@ struct H2TSelectedRoutes: Equatable {
         acceptExternal = policy.usesExternal && ownerID == policy.ownerID
         sourceIDs = acceptExternal ? Set(policy.sourceIDs) : []
         selectedLists = acceptExternal ? policy.siteKeys : [:]
+        standby = acceptExternal ? policy.standby : [:]
         readers = ownerID == policy.ownerID ? Set(policy.readers) : []
         sharePublic = values?["sharePublic"] as? Bool ?? false
         lists = catalog ?? H2TRouteCatalog.restore(nil, legacy: values?["publicRoutes"] as? String ?? "")
@@ -48,6 +50,11 @@ struct H2TSelectedRoutes: Equatable {
             }
         }
         if acceptExternal {
+            guard selectedLists.count + standby.count <= 8, sourceIDs.count + standby.count <= 64,
+                  Set(standby.values).count == standby.count, standby.allSatisfy({ selectedLists[$0.key] != nil &&
+                      !$0.value.isEmpty && !sourceIDs.contains($0.value) && $0.value != ownerID }) else {
+                throw H2TCatalogError("Выберите отдельный резерв для каждого источника. Вместе с резервами можно выбрать до 8 источников списков.")
+            }
             guard selectedLists.count <= 8, selectedLists.allSatisfy({ sourceIDs.contains($0.key) && !$0.value.isEmpty }) else {
                 throw H2TCatalogError("Выберите списки на каждом источнике. Для выборочного приёма доступны до восьми источников.")
             }
@@ -317,6 +324,7 @@ struct H2TSelectedRoutesView: View {
         Binding(get: { draft.sourceIDs.contains(id) }, set: { on in
             if on { draft.sourceIDs.insert(id) } else {
                 draft.sourceIDs.remove(id)
+                draft.standby.removeValue(forKey: id)
                 draft.selectedLists.removeValue(forKey: id)
                 requests.removeValue(forKey: id)
                 fetchedAt.removeValue(forKey: id)
@@ -373,6 +381,11 @@ struct H2TSelectedRoutesView: View {
                 Text("Откройте маршруты заново после подключения к выбранной сети.")
             }
         }
+        .refreshable {
+            for id in saved.sourceIDs.sorted() where remoteLists[id] != nil || listErrors[id] != nil {
+                await requestLists(id)
+            }
+        }
         .searchable(text: $search, prompt: "Список, поддомен или IPv4")
         .navigationTitle("Домены источников")
         .navigationBarTitleDisplayMode(.inline)
@@ -399,18 +412,23 @@ struct H2TSelectedRoutesView: View {
     }
 
     private func fetchLists(_ id: String) {
+        Task { @MainActor in await requestLists(id) }
+    }
+
+    private func requestLists(_ id: String) async {
         guard !querying(id), let server, server == vpn.routeSettingsServer else { return }
         let request = UUID()
         requests[id] = request
         listErrors.removeValue(forKey: id)
         let identity = draft.ownerID
         let ip = vpn.connectedIP
-        Task { @MainActor in
+        do {
             defer { if requests[id] == request { requests.removeValue(forKey: id) } }
             do {
                 let found = try await vpn.fetchLists(peer: id, server: server)
                 guard requests[id] == request, server == vpn.routeSettingsServer, draft.ownerID == identity,
-                      vpn.running, vpn.connectedIP == ip, saved.sourceIDs.contains(id) || draft.sourceIDs.contains(id) else { return }
+                      vpn.running, vpn.connectedIP == ip,
+                      saved.sourceIDs.contains(id) || draft.sourceIDs.contains(id) || draft.standby.values.contains(id) else { return }
                 remoteLists[id] = found
                 fetchedAt[id] = Date()
                 if found.isEmpty { listErrors[id] = "У источника нет активных списков." }
@@ -431,13 +449,43 @@ struct H2TSelectedRoutesView: View {
         })
     }
 
+    @ViewBuilder private func standbyPicker(_ id: String) -> some View {
+        let options = sources.filter { !draft.sourceIDs.contains($0.id) &&
+            (!draft.standby.values.contains($0.id) || draft.standby[id] == $0.id) }
+        Picker("Резервный источник", selection: Binding(get: { draft.standby[id] ?? "" }, set: { value in
+            if value.isEmpty { draft.standby.removeValue(forKey: id) }
+            else { draft.standby[id] = value }
+        })) {
+            Text("Без резерва").tag("")
+            ForEach(options) { peer in Text(peer.title).tag(peer.id) }
+            if let value = draft.standby[id], !options.contains(where: { $0.id == value }) {
+                Text("Недоступен").tag(value)
+            }
+        }
+        if let alternate = draft.standby[id] {
+            Text("Если у основного источника нет доступного маршрута, телефон проверит одноимённый список на резервном. Содержимое может отличаться. На обоих роутерах разрешите чтение списков.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("Сверить резерв") { fetchLists(alternate) }.disabled(querying(alternate))
+            if let lists = remoteLists[alternate] {
+                let present = Set(lists.map(\.key))
+                let count = (draft.selectedLists[id] ?? []).filter { present.contains($0) }.count
+                Text("Совпадений по названию: \(count) из \(draft.selectedLists[id]?.count ?? 0)")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let error = listErrors[alternate] { Text(error).font(.footnote).foregroundStyle(.secondary) }
+        }
+    }
+
     @ViewBuilder private func remoteChoices(_ device: H2TDevice) -> some View {
         let id = device.id
         let picked = draft.selectedLists[id]
         let rows = remoteLists[id] ?? []
         DisclosureGroup {
             Toggle("Все маршруты источника", isOn: Binding(get: { draft.selectedLists[id] == nil }, set: { all in
-                if all { draft.selectedLists.removeValue(forKey: id) }
+                if all {
+                    draft.selectedLists.removeValue(forKey: id)
+                    draft.standby.removeValue(forKey: id)
+                }
                 else { draft.selectedLists[id] = []; fetchLists(id) }
             }))
             if picked == nil {
@@ -458,6 +506,7 @@ struct H2TSelectedRoutesView: View {
                 }
             }
             if picked != nil {
+                standbyPicker(id)
                 ForEach((picked ?? []).filter { key in !rows.contains { $0.key == key } }, id: \.self) { key in
                     Toggle("Сохранённый список · " + String(key.prefix(6)), isOn: listSwitch(id, key))
                 }
@@ -491,6 +540,7 @@ struct H2TSelectedRoutesView: View {
                                         Text(device.address + (device.online ? "" : " · не в сети"))
                                             .foregroundStyle(.secondary)
                                     }
+                                    .disabled(draft.standby.values.contains(device.id))
                                     if draft.sourceIDs.contains(device.id) { remoteChoices(device) }
                                 }
                                 ForEach(draft.sourceIDs.subtracting(sources.map(\.id)).sorted(), id: \.self) { id in

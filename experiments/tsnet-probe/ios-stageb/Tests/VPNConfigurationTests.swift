@@ -284,6 +284,12 @@ struct VPNConfigurationTests {
         precondition(feed.siteCatalog?.first?.matches("stream.video.example.") == true)
         precondition(feed.siteCatalog?.first?.matches("notvideo.example") == false)
         precondition(feed.siteCatalog?.last?.matches("8.8.8.8") == true)
+        let backupConfig: [String: Any] = ["routeSources": ["work": ["owner": ["phone"], "peers": ["router"],
+            "lists.router": ["key"], "standby.router": ["second"]]]]
+        let receiving = H2TVPNPreferences.WiFiGateway(backupConfig).receivePolicy(scope: "work")
+        precondition(receiving.monitoredIDs == Set(["router", "second"]) && receiving.standby["router"] == "second")
+        precondition(receiving.siteKeys["second"] == nil && !receiving.lan)
+        precondition(H2TVPNPreferences.WiFiGateway(backupConfig).receivePolicy(scope: "other").standby.isEmpty)
         let sync = H2TReceivePolicy(sourceIDs: ["router"], ownerID: "phone", siteKeys: ["router": ["1"]])
         precondition(sync.catalogStatus(["siteMissing": 2], roots: 1, verified: true).contains("списков: 2"))
         precondition(sync.catalogStatus(["siteUnavailable": 1], roots: 0, verified: true).contains("доступ"))

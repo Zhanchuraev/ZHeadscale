@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import NetworkExtension
+import UserNotifications
 import Network
 import Darwin
 #if SWIFT_PACKAGE
@@ -44,6 +45,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var pathClass = "Сеть"
     private var lowData = false
     private var degradationStarted: TimeInterval?
+    private var watch = ZNetworkWatch()
     private var lastGoodStatus = ""
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -119,7 +121,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             subnets: preferences.string(forKey: "advertisedSubnet") ?? "",
             since: preferences.object(forKey: "exitStartedAt") as? Date ?? widgetConnectedAt,
             pausedAt: preferences.dictionary(forKey: "wifiGatewaySettings")?["exitPausedAt"] as? Date,
-            independent: preferences.dictionary(forKey: "wifiGatewaySettings")?["independentExit"] as? Bool == true)
+            independent: preferences.dictionary(forKey: "wifiGatewaySettings")?["independentExit"] as? Bool == true,
+            warning: preferences.bool(forKey: "networkWarning"),
+            routeCount: appliedIncoming.filter(H2TWiFiRoutes.isPublicSite).count)
         ZHSWidgetStore.publish(state)
     }
     private var pendingRegistrationURL = ""
@@ -319,6 +323,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         timer.schedule(deadline: .now() + 1, repeating: .seconds(15))
         timer.setEventHandler { [weak self] in
             self?.checkNetworkPolicy()
+            if let self, self.recoveryAllowed, !self.pathAvailable {
+                self.sampleIncident("Нет подключения к сети")
+            }
             self?.refreshWidget(force: false)
         }
         policyTimer = timer
@@ -375,6 +382,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         recoveryOperation += 1
         recoveryInFlight = false
         degradationStarted = nil
+        watch = ZNetworkWatch()
+        preferences.removeObject(forKey: "networkWarning")
         lastGoodStatus = ""
         manualRepairPending = false
         recoveryEpoch += 1
@@ -871,7 +880,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     // The bridge independently checks each source against its current primary routes.
                     let sourceOnline = devices.contains { device in
                         guard let id = device["id"] as? String else { return false }
-                        return device["self"] as? Bool == false && receivePolicy.sourceIDs.contains(id) && device["online"] as? Bool == true
+                        return device["self"] as? Bool == false && receivePolicy.monitoredIDs.contains(id) && device["online"] as? Bool == true
                     }
                     sourceVerified = ownerMatches && sourceOnline
                     if !sourceVerified { confirmed = confirmed?.filter(H2TWiFiRoutes.isPrivateLAN) }
@@ -1029,6 +1038,32 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if let event { recordTunnelEvent(event) }
     }
 
+    private func sampleIncident(_ reason: String?) {
+        guard let change = watch.sample(reason, now: uptime) else { return }
+        defer { refreshWidget() }
+        switch change {
+        case .began(let text):
+            preferences.set(true, forKey: "networkWarning")
+            preferences.set(preferences.integer(forKey: "incidentCount") + 1, forKey: "incidentCount")
+            recordTunnelEvent("Длительный сбой · \(text)")
+            let now = Date().timeIntervalSince1970
+            let last = preferences.double(forKey: "lastNetworkAlert")
+            guard (now < last || now - last >= 900), ZHSWidgetStore.alertsEnabled else { return }
+            preferences.set(now, forKey: "lastNetworkAlert")
+            Task {
+                let content = UNMutableNotificationContent()
+                content.title = "ZHeadscale"
+                content.body = text
+                let request = UNNotificationRequest(identifier: "ZHeadscale.connection", content: content, trigger: nil)
+                try? await UNUserNotificationCenter.current().add(request)
+            }
+        case .ended(let seconds):
+            preferences.set(false, forKey: "networkWarning")
+            preferences.set(seconds, forKey: "lastIncidentSeconds")
+            recordTunnelEvent("Связь восстановлена · сбой длился \(seconds) с")
+        }
+    }
+
     private func recordTunnelEvent(_ event: String) {
         let formatter = ISO8601DateFormatter()
         var events = preferences.stringArray(forKey: "recoveryEvents") ?? []
@@ -1070,6 +1105,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             manualRepairPending = false
             preferences.removeObject(forKey: "recoveryNextCheck")
             if degradationStarted == nil { degradationStarted = uptime }
+            sampleIncident("Нет подключения к сети")
             setRecoveryStatus("Ожидаю сеть", event: "Сеть недоступна")
         }
     }
@@ -1118,7 +1154,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                       "gatewayExit": gatewayExit, "gatewayLAN": gatewayLAN, "gatewayPublic": gatewayPublic,
                                       "gatewayInterface": gatewayInterface, "acceptRoutes": receive.legacyAll,
                                       "acceptLAN": receive.lan, "routeSources": receive.sourceIDs,
-                                      "routeOwnerID": receive.ownerID, "siteKeys": receive.siteKeys,
+                                      "routeOwnerID": receive.ownerID, "siteKeys": receive.siteKeys, "siteBackups": receive.standby,
                                       "siteReaders": receive.readers, "siteLists": siteLists]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let request = String(data: data, encoding: .utf8) else { return [:] }
@@ -1180,6 +1216,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 self.lastGoodStatus = outcome.status
                 self.setRecoveryStatus(outcome.status, event: event)
+                if outcome.exitUnavailable {
+                    self.sampleIncident("Узел выхода недоступен")
+                } else if outcome.healthy {
+                    self.sampleIncident(nil)
+                } else if let health, health.complete, !hostOK, !recentInbound {
+                    if health.named == "dnsFailed" { self.sampleIncident("Не удаётся получить ответ DNS") }
+                    else if !health.internet && health.named == "failed" { self.sampleIncident("Нет ответа из интернета") }
+                }
                 switch outcome.action {
                 case .none: self.scheduleRecovery(after: outcome.delay, refresh: false)
                 case .refresh: self.performRecovery(reconnect: false)
@@ -1308,6 +1352,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if preferences.bool(forKey: "tunnelSessionOpen") {
             recordTunnelEvent("Предыдущий сеанс VPN завершился без уведомления iOS об остановке")
         }
+        preferences.set(0, forKey: "incidentCount")
+        preferences.removeObject(forKey: "lastIncidentSeconds")
+        preferences.removeObject(forKey: "networkWarning")
         preferences.set(true, forKey: "tunnelSessionOpen")
         publish("starting")
         generation += 1

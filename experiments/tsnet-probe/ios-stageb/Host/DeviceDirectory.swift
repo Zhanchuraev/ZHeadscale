@@ -136,3 +136,72 @@ struct ZTrafficSample {
         return (perSecond(rx - previous.rx), perSecond(tx - previous.tx))
     }
 }
+
+// A panel is always selected from an authenticated network map, never from
+// a URL in a bookmark, a node name, a QR code or an external deep link.
+struct ZRouterEndpoint: Equatable, Identifiable {
+    enum Page: String, CaseIterable {
+        case monitor = "#overview", files = "?tab=usb#files", lists = "#publish"
+        case health = "#diagnostics", routers = "#fleet"
+        var title: String {
+            switch self {
+            case .monitor: return "Системный монитор"
+            case .files: return "Файлы USB"
+            case .lists: return "Публикация маршрутов"
+            case .health: return "Диагностика роутера"
+            case .routers: return "Мои роутеры"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .monitor: return "gauge.with.dots.needle.67percent"
+            case .files: return "externaldrive"
+            case .lists: return "arrow.up.arrow.down"
+            case .health: return "waveform.path.ecg"
+            case .routers: return "wifi.router"
+            }
+        }
+    }
+
+    let id: String
+    let ip: String
+    let port: Int
+    let server: String
+    let owner: String
+    let page: Page
+    let url: URL
+
+    static func address(_ raw: String) -> Bool {
+        let numbers = raw.split(separator: ".", omittingEmptySubsequences: false)
+        guard raw != "100.100.100.100", numbers.count == 4, numbers.first == "100",
+              let second = UInt8(numbers[1]), (64...127).contains(second) else { return false }
+        return numbers.allSatisfy { octet in UInt8(octet).map { String($0) == String(octet) } ?? false }
+    }
+
+    init?(device: H2TDevice, port: String, server: String, owner: String, page: Page) {
+        guard !server.isEmpty, Self.address(owner), !device.id.isEmpty,
+              !device.selfDevice, device.online, let ip = device.ips.first(where: Self.address),
+              ip != owner, let number = Int(port), String(number) == port,
+              (1...65535).contains(number),
+              let url = URL(string: "http://\(ip):\(number)/\(page.rawValue)") else { return nil }
+        self.id = device.id
+        self.ip = ip
+        self.port = number
+        self.server = server
+        self.owner = owner
+        self.page = page
+        self.url = url
+    }
+
+    func matches(_ devices: [H2TDevice], server: String?, owner: String) -> Bool {
+        let peers = devices.filter { $0.id == id || $0.ips.contains(ip) }
+        return server == self.server && owner == self.owner && peers.count == 1 &&
+            peers[0].id == id && peers[0].online && !peers[0].selfDevice && peers[0].ips.contains(ip)
+    }
+
+    func permits(_ target: URL?) -> Bool {
+        guard let target, target.scheme == url.scheme, target.user == nil, target.password == nil,
+              target.host == ip, target.port == port else { return false }
+        return true
+    }
+}

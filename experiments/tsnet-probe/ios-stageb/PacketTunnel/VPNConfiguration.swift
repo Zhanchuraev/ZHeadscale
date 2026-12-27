@@ -174,6 +174,8 @@ struct H2TReceivePolicy: Equatable {
     var sourceIDs: [String] = []
     var ownerID = ""
     var siteKeys: [String: [String]] = [:]
+    var standby: [String: String] = [:]
+    var monitoredIDs: Set<String> { Set(sourceIDs).union(standby.values) }
     var readers: [String] = []
 
     var usesExternal: Bool { !sourceIDs.isEmpty && !ownerID.isEmpty && !sourceIDs.contains(ownerID) && !sourceIDs.contains("") && sourceIDs.count <= 64 }
@@ -185,6 +187,7 @@ struct H2TReceivePolicy: Equatable {
         var lines = [String]()
         let missing = reply["siteMissing"] as? Int ?? 0
         let unavailable = reply["siteUnavailable"] as? Int ?? 0
+        if let n = reply["siteFallback"] as? Int, n > 0 { lines.append("Списков через резерв: \(n)") }
         if roots > 0 { lines.append("Зон DNS с поддоменами: \(roots)") }
         if unavailable > 0 { lines.append("Недоступно источников: \(unavailable). Проверьте доступ к спискам.") }
         if missing > 0 { lines.append("Не найдено списков: \(missing). Проверьте выбор на источнике.") }
@@ -276,12 +279,17 @@ struct H2TVPNPreferences: Codable, Equatable {
             }
             let ids = source?["peers"] ?? []
             var selections = [String: [String]]()
+            var standby = [String: String]()
             for id in ids {
-                if let keys = source?["lists." + id] { selections[id] = keys }
+                if let keys = source?["lists." + id] {
+                    selections[id] = keys
+                    if let alternate = source?["standby." + id]?.first,
+                       !alternate.isEmpty, !ids.contains(alternate) { standby[id] = alternate }
+                }
             }
             return H2TReceivePolicy(lan: acceptLAN == true, sourceIDs: ids,
                                     ownerID: source?["owner"]?.first ?? "",
-                                    siteKeys: selections, readers: source?["readers"] ?? [])
+                                    siteKeys: selections, standby: standby, readers: source?["readers"] ?? [])
         }
 
         // Changing a selected address or the receive flag must not pause a
@@ -385,6 +393,9 @@ struct H2TVPNRuntime: Codable {
     let recoveryEpoch: String
     let recoveryStatus: String
     let recoveryLastCheck: String
+    let networkWarning: Bool?
+    let incidentCount: Int?
+    let lastIncidentSeconds: Int?
     let recoveryEvents: [String]
     let recoveryCheckedAt: Date?
     let recoveryNextCheck: Date?
@@ -426,6 +437,9 @@ struct H2TVPNRuntime: Codable {
         recoveryEpoch = defaults.string(forKey: "recoveryEpoch") ?? ""
         recoveryStatus = defaults.string(forKey: "recoveryStatus") ?? ""
         recoveryLastCheck = defaults.string(forKey: "recoveryLastCheck") ?? ""
+        networkWarning = defaults.bool(forKey: "networkWarning")
+        incidentCount = defaults.integer(forKey: "incidentCount")
+        lastIncidentSeconds = defaults.object(forKey: "lastIncidentSeconds") as? Int
         recoveryEvents = defaults.stringArray(forKey: "recoveryEvents") ?? []
         recoveryCheckedAt = defaults.object(forKey: "recoveryCheckedAt") as? Date
         recoveryNextCheck = defaults.object(forKey: "recoveryNextCheck") as? Date

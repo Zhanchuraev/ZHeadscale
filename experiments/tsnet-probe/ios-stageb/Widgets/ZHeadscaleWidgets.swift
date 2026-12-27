@@ -36,6 +36,7 @@ private struct VPNEntry: TimelineEntry {
 
     var symbol: String {
         guard let status else { return "shield" }
+        if status.warning == true { return "exclamationmark.triangle.fill" }
         if !status.connected { return "shield.slash" }
         if status.pausedAt != nil { return "pause.circle.fill" }
         return status.servingExit ? "antenna.radiowaves.left.and.right" : "checkmark.shield.fill"
@@ -43,6 +44,7 @@ private struct VPNEntry: TimelineEntry {
 
     var title: String {
         guard let status else { return outdated ? "Статус устарел" : "Управление VPN" }
+        if status.warning == true { return "Сбой соединения" }
         if status.pausedAt != nil { return "Раздача на паузе" }
         if status.servingExit { return "Раздача включена" }
         return status.connected ? "VPN подключён" : "VPN отключён"
@@ -50,6 +52,7 @@ private struct VPNEntry: TimelineEntry {
 
     var shortTitle: String {
         guard let status else { return outdated ? "Нет данных" : "Управление" }
+        if status.warning == true { return "Сбой сети" }
         if status.pausedAt != nil { return "Пауза раздачи" }
         if status.servingExit { return "Раздача" }
         return status.connected ? "VPN включён" : "VPN выключен"
@@ -217,12 +220,16 @@ private struct VPNWidgetView: View {
                     } else {
                         unavailableCommands
                     }
-                    if let url = URL(string: "zheadscale://files") {
-                        Link(destination: url) {
-                            actionLabel("Входящие", icon: "folder.fill", tint: accent)
+                    HStack(spacing: 4) {
+                        if let url = URL(string: "zheadscale://files") {
+                            Link(destination: url) { Image(systemName: "folder.fill").frame(minWidth: 36, minHeight: 32) }
+                                .accessibilityLabel("Открыть входящие файлы")
                         }
-                        .accessibilityLabel("Открыть входящие файлы")
-                    }
+                        if let url = URL(string: "zheadscale://routers") {
+                            Link(destination: url) { Image(systemName: "wifi.router.fill").frame(minWidth: 36, minHeight: 32) }
+                                .accessibilityLabel("Открыть панели роутеров")
+                        }
+                    }.foregroundStyle(accent)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -413,8 +420,9 @@ private struct ExitPresentation {
         paused = context.state.paused
         canPause = context.state.canPause
         // Pausing the default route must not imply that LAN routes stopped.
-        detail = ZHSWidgetSnapshot.networkDetail(context.state.paused ? "VPN подключён" : "WireGuard",
-                                                subnetCount: context.state.subnetCount)
+        let network = context.state.routeCount.map { "Маршрутов \($0)" } ?? (context.state.paused ? "VPN подключён" : "WireGuard")
+        detail = context.state.warning == true ? "Проверьте соединение" :
+            ZHSWidgetSnapshot.networkDetail(network, subnetCount: context.state.subnetCount)
     }
 
     var icon: String {

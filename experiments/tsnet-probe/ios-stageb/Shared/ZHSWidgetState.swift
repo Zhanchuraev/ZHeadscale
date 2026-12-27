@@ -12,6 +12,8 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
     let canPause: Bool
     // Optional to accept snapshots saved before this action existed.
     let canStart: Bool?
+    var warning: Bool? = nil
+    var routeCount: Int? = nil
     var transport: String { connected ? "WireGuard" : "" }
     var hasExitActivity: Bool { servingExit || pausedAt != nil }
     static var offline: Self { .make(connected: false, phase: "disabled", exitID: "", subnets: "", since: nil) }
@@ -87,12 +89,17 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
 
     var detail: String {
         guard connected else { return "" }
+        if warning == true { return "Проверьте соединение" }
         if usingExit { return "Через Exit Node" }
+        if let routeCount, routeCount > 0 {
+            return Self.networkDetail("Маршрутов \(routeCount)", subnetCount: subnetCount)
+        }
         return Self.networkDetail(pausedAt == nil ? transport : "VPN", subnetCount: subnetCount)
     }
 
     static func make(connected: Bool, phase: String, exitID: String, subnets: String,
-                     since: Date?, pausedAt: Date? = nil, independent: Bool = false, now: Date = Date()) -> Self {
+                     since: Date?, pausedAt: Date? = nil, independent: Bool = false, now: Date = Date(),
+                     warning: Bool = false, routeCount: Int = 0) -> Self {
         let serving = connected && phase == "exit" && exitID.isEmpty
         let advertising = connected && (phase == "advertising" || serving)
         let count = advertising ? subnets.split(separator: ",").filter {
@@ -103,10 +110,13 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
                     updatedAt: now, since: connected ? since : nil, subnetCount: count,
                     pausedAt: paused ? pausedAt : nil, canPause: serving && independent,
                     canStart: connected && exitID.isEmpty && pausedAt == nil &&
-                        (phase == "disabled" || phase == "advertising"))
+                        (phase == "disabled" || phase == "advertising"),
+                    warning: connected && warning ? true : nil,
+                    routeCount: connected && routeCount > 0 ? routeCount : nil)
     }
 
     func samePresentation(as other: Self) -> Bool {
+        warning == other.warning && routeCount == other.routeCount &&
         connected == other.connected && servingExit == other.servingExit &&
         usingExit == other.usingExit && since == other.since &&
         pausedAt == other.pausedAt && canPause == other.canPause &&
@@ -116,7 +126,7 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
 
 // A URL selects a confirmation screen. It never changes the VPN on its own.
 enum ZHSWidgetRoute: String, Identifiable {
-    case exit, files, start, pause, resume, stop
+    case exit, files, routers, start, pause, resume, stop
     var id: String { rawValue }
     init?(url: URL) {
         guard url.scheme?.lowercased() == "zheadscale", let host = url.host?.lowercased(),
@@ -137,6 +147,8 @@ struct ZHSExitAttributes: ActivityAttributes {
         let paused: Bool
         let canPause: Bool
         let phaseStartedAt: Date
+        var warning: Bool? = nil
+        var routeCount: Int? = nil
     }
     let startedAt: Date
 }
@@ -152,6 +164,18 @@ enum ZHSWidgetStore {
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group." + identifier)?
             .appendingPathComponent("vpn-status-v1.json", isDirectory: false)
     }()
+
+    static var alertURL: URL? {
+        container?.deletingLastPathComponent().appendingPathComponent("network-alerts-v1")
+    }
+    static var alertsEnabled: Bool {
+        guard let url = alertURL else { return false }
+        return (try? Data(contentsOf: url)) == Data([1])
+    }
+    static func setAlerts(_ on: Bool) throws {
+        guard let url = alertURL else { throw CocoaError(.fileNoSuchFile) }
+        try Data([on ? 1 : 0]).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 
     static func read() -> ZHSWidgetSnapshot? {
         guard let file = container, let bytes = try? Data(contentsOf: file), bytes.count < 4096 else { return nil }

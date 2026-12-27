@@ -19,10 +19,10 @@ type Binding struct {
 	Allowed []netip.Prefix
 }
 type Table struct {
-	BySuffix                        map[string]*Binding
-	Until                           time.Time
-	Unavailable, Missing, Conflicts int
-	Limited                         bool
+	BySuffix                                  map[string]*Binding
+	Until                                     time.Time
+	Unavailable, Missing, Conflicts, Fallback int
+	Limited                                   bool
 	// A validated source answer can arrive before the corresponding
 	// prefix appears in the next Headscale network map.
 	Pending func(string)

@@ -130,6 +130,7 @@ func (r *h2tRuntime) managementSnapshot(ctx context.Context) h2tSnapshot {
 }
 
 type h2tCommand struct {
+	SiteBackups map[string]string   `json:"siteBackups"`
 	SiteKeys    map[string][]string `json:"siteKeys"`
 	SiteLists   map[string][]string `json:"siteLists"`
 	SiteReaders []string            `json:"siteReaders"`
@@ -149,6 +150,7 @@ type h2tCommand struct {
 type h2tReply struct {
 	SiteDomains        []string       `json:"siteDomains,omitempty"`
 	SiteUnavailable    int            `json:"siteUnavailable,omitempty"`
+	SiteFallback       int            `json:"siteFallback,omitempty"`
 	SiteConflicts      int            `json:"siteConflicts,omitempty"`
 	SiteMissing        int            `json:"siteMissing,omitempty"`
 	SiteLimited        bool           `json:"siteLimited,omitempty"`

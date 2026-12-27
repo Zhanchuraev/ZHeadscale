@@ -262,6 +262,7 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 	r.sites.mu.Lock()
 	generation := r.sites.generation
 	r.sites.mu.Unlock()
+	cmd = cmd.withSiteBackups()
 	routes := incomingFromPeers(st, blocked, cmd)
 	routes, table := r.selectedSites(ctx, st, cmd, routes)
 	r.sites.mu.Lock()
@@ -308,6 +309,7 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 			reply.SiteUnavailable = t.Unavailable
 			reply.SiteMissing = t.Missing
 			reply.SiteConflicts = t.Conflicts
+			reply.SiteFallback = t.Fallback
 			reply.SiteLimited = t.Limited
 		}
 	}

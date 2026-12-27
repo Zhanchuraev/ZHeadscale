@@ -236,6 +236,43 @@ func TestScopedIncomingRoutes(t *testing.T) {
 			t.Fatal(got, table)
 		}
 	})
+	t.Run("named standby without broadening", func(t *testing.T) {
+		scoped := *probe
+		primary := makePeer("chosen", "8.8.8.8/32")
+		backup := makePeer("backup", "9.9.9.9/32", "1.1.1.1/32")
+		backup.TailscaleIPs = []netip.Addr{netip.MustParseAddr("100.64.0.18")}
+		scoped.Peer = map[key.NodePublic]*ipnstate.PeerStatus{
+			key.NewNode().Public(): primary, key.NewNode().Public(): backup,
+		}
+		k := peerfeed.Key("Video")
+		cmd := pick
+		cmd.SiteKeys = map[string][]string{"chosen": {k}}
+		cmd.SiteBackups = map[string]string{"chosen": "backup"}
+		cmd = cmd.withSiteBackups()
+		r := &h2tRuntime{ctx: t.Context()}
+		r.sites.cache = map[string]siteCache{}
+		for _, peer := range []*ipnstate.PeerStatus{primary, backup} {
+			list := peerfeed.List{Key: k, Name: "Video", Domains: []string{"video.example"}, Routes: []string{peer.PrimaryRoutes.At(0).String()}}
+			r.sites.cache[string(peer.ID)] = siteCache{owner: "phone", address: peer.TailscaleIPs[0], at: time.Now(), selection: peerfeed.Key(k), lists: []peerfeed.List{list}}
+		}
+		for _, tc := range []struct {
+			on          bool
+			want, owner string
+			fallback    int
+		}{{true, "8.8.8.8/32", "chosen", 0}, {false, "9.9.9.9/32", "backup", 1}, {true, "8.8.8.8/32", "chosen", 0}} {
+			primary.Online = tc.on
+			got, table := r.selectedSites(t.Context(), &scoped, cmd, incomingFromPeers(&scoped, nil, cmd))
+			b := table.Match("m.video.example")
+			if !slices.Equal(got, []string{tc.want}) || b == nil || b.Peer != tc.owner || table.Fallback != tc.fallback {
+				t.Fatal(tc, got, table)
+			}
+		}
+		backup.Online = false
+		primary.Online = false
+		if got, _ := r.selectedSites(t.Context(), &scoped, cmd, incomingFromPeers(&scoped, nil, cmd)); len(got) != 0 {
+			t.Fatal(got)
+		}
+	})
 	t.Run("ambiguous prefixes do not affect siblings", func(t *testing.T) {
 		scoped := *probe
 		scoped.Peer = map[key.NodePublic]*ipnstate.PeerStatus{

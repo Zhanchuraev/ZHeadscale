@@ -156,3 +156,27 @@ struct H2TRecoveryPolicy {
         return Outcome(status: status, action: action, delay: delay, lightNext: light, healthy: false, exitUnavailable: isolatedExit)
     }
 }
+
+// Require two observations spanning 30 seconds. A Wi-Fi handover or a
+// single failed probe must not produce an incident.
+struct ZNetworkWatch {
+    enum Change: Equatable { case began(String), ended(Int) }
+    private var since: TimeInterval?
+    private var reported = false
+
+    mutating func sample(_ reason: String?, now: TimeInterval) -> Change? {
+        guard let reason else {
+            defer { since = nil; reported = false }
+            guard reported, let since else { return nil }
+            return .ended(max(0, Int(now - since)))
+        }
+        guard let start = since, now >= start else {
+            since = now
+            reported = false
+            return nil
+        }
+        guard !reported, now - start >= 30 else { return nil }
+        reported = true
+        return .began(reason)
+    }
+}

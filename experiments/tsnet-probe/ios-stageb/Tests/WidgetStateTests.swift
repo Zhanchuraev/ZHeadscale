@@ -10,6 +10,13 @@ enum WidgetTests {
         }
         let sharing = state(true, "exit")
         precondition(sharing.servingExit && sharing.subnetCount == 2 && sharing.canPause && sharing.hasExitActivity)
+        let routes = ZHSWidgetSnapshot.make(connected: true, phase: "exit", exitID: "", subnets: "",
+            since: date, now: date, routeCount: 17)
+        var alert = routes
+        alert.warning = true
+        precondition(routes.detail == "Маршрутов 17" && alert.detail.contains("соединение"))
+        precondition(alert.requiresReload(after: routes))
+        precondition(ZHSWidgetRoute(url: URL(string: "zheadscale://routers")!) == .routers)
         let remote = state(true, "exit", "17")
         precondition(!remote.servingExit && remote.usingExit && remote.subnetCount == 0)
         let down = state(false, "exit")

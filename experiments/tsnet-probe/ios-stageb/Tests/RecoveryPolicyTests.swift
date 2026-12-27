@@ -10,6 +10,15 @@ struct RecoveryPolicyTests {
                                         "exit": exit, "control": control, "confirmed": confirmed, "complete": complete]
             return H2THealthEvidence(["ok": true,"health":data], light: light)!
         }
+        var watch = ZNetworkWatch()
+        precondition(watch.sample("offline", now: 1) == nil)
+        precondition(watch.sample(nil, now: 15) == nil)
+        precondition(watch.sample("offline", now: 16) == nil)
+        precondition(watch.sample("offline", now: 45) == nil)
+        precondition(watch.sample("dns", now: 46) == .began("dns"))
+        precondition(watch.sample("offline", now: 90) == nil)
+        precondition(watch.sample(nil, now: 95) == .ended(79))
+        precondition(watch.sample(nil, now: 100) == nil)
         let empty = H2THealthEvidence(["ok":false], light: false)
         precondition(empty == nil)
         var policy = H2TRecoveryPolicy()

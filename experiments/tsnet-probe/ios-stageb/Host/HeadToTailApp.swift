@@ -106,6 +106,9 @@ final class H2TVPNController: ObservableObject {
     @Published var publicIPCheckedAt: Date?
     @Published var recoveryStatus = ""
     @Published var recoveryLastCheck = ""
+    @Published private(set) var incidentCount = 0
+    @Published private(set) var networkWarning = false
+    @Published private(set) var lastIncidentSeconds: Int?
     @Published var recoveryEvents: [String] = []
     @Published var recoveryCheckedAt: Date?
     @Published var diagnosticsRunning = false
@@ -160,6 +163,9 @@ final class H2TVPNController: ObservableObject {
         recoveryStatus = ""
         recoveryEvents = []
         recoveryLastCheck = ""
+        incidentCount = 0
+        networkWarning = false
+        lastIncidentSeconds = nil
         recoveryCheckedAt = nil
         recoveryNextCheck = nil
         recoveryLastSuccess = nil
@@ -675,7 +681,8 @@ final class H2TVPNController: ObservableObject {
             let view = ZHSWidgetSnapshot.make(connected: running && report.phase == "connected" && !report.ip.isEmpty,
                 phase: gatewayPhase.rawValue, exitID: report.exitID, subnets: report.advertisedSubnet ?? "",
                 since: report.exitStartedAt, pausedAt: report.exitPausedAt,
-                independent: (wifiGatewaySettings?["independentExit"] as? Bool) == true)
+                independent: (wifiGatewaySettings?["independentExit"] as? Bool) == true,
+                warning: report.networkWarning == true, routeCount: current?.count ?? 0)
             let phaseStart = view.hasExitActivity ? view.timerStart : nil
             if exitPhaseStart != phaseStart { exitPhaseStart = phaseStart }
             let rechecking = running && exitRequested && report.exitID.isEmpty &&
@@ -709,6 +716,9 @@ final class H2TVPNController: ObservableObject {
         if recoveryEpoch != report.recoveryEpoch { recoveryEpoch = report.recoveryEpoch }
         if recoveryStatus != report.recoveryStatus { recoveryStatus = report.recoveryStatus }
         if recoveryLastCheck != report.recoveryLastCheck { recoveryLastCheck = report.recoveryLastCheck }
+        if incidentCount != (report.incidentCount ?? 0) { incidentCount = report.incidentCount ?? 0 }
+        if networkWarning != (report.networkWarning == true) { networkWarning = report.networkWarning == true }
+        if lastIncidentSeconds != report.lastIncidentSeconds { lastIncidentSeconds = report.lastIncidentSeconds }
         if recoveryEvents != report.recoveryEvents { recoveryEvents = report.recoveryEvents }
         if recoveryCheckedAt != report.recoveryCheckedAt { recoveryCheckedAt = report.recoveryCheckedAt }
         if recoveryNextCheck != report.recoveryNextCheck { recoveryNextCheck = report.recoveryNextCheck }
@@ -1202,7 +1212,8 @@ final class H2TVPNController: ObservableObject {
                     var entries = values["routeSources"] as? [String: [String: [String]]] ?? [:]
                     if checked.acceptExternal {
                         let available = Set(devices.filter { !$0.selfDevice }.map(\.id)).union(original.sourceIDs)
-                        guard checked.sourceIDs.isSubset(of: available) else {
+                        guard checked.sourceIDs.isSubset(of: available),
+                              Set(checked.standby.values).isSubset(of: available.union(original.standby.values)) else {
                             return "Источник недоступен. Обновите список устройств."
                         }
                     }
@@ -1211,6 +1222,7 @@ final class H2TVPNController: ObservableObject {
                         if checked.acceptExternal {
                             entry["peers"] = checked.sourceIDs.sorted()
                             for (id, keys) in checked.selectedLists { entry["lists." + id] = keys }
+                            for (id, reserve) in checked.standby { entry["standby." + id] = [reserve] }
                         }
                         entries[scope] = entry
                     } else { entries.removeValue(forKey: scope) }
@@ -1685,7 +1697,8 @@ extension H2TVPNController {
         let since = report.exitStartedAt ?? manager?.connection.connectedDate
         return .make(connected: true, phase: report.gatewayPhase?.rawValue ?? "waiting",
                      exitID: report.exitID, subnets: report.advertisedSubnet ?? "", since: since,
-                     pausedAt: report.exitPausedAt, independent: wifiGatewaySettings?["independentExit"] as? Bool == true)
+                     pausedAt: report.exitPausedAt, independent: wifiGatewaySettings?["independentExit"] as? Bool == true,
+                     warning: report.networkWarning == true, routeCount: report.installedExternal?.count ?? 0)
     }
 
     private func showControlResult(_ snapshot: ZHSWidgetSnapshot, startActivity: Bool) async {
@@ -2034,6 +2047,16 @@ private struct H2TCurrentPeerDetail: View {
                 }
                 .padding(.vertical, 8)
             }
+            #if os(iOS)
+            if !device.selfDevice && device.ips.contains(where: ZRouterEndpoint.address) {
+                Section {
+                    NavigationLink { ZRouterDetail(vpn: vpn, peer: device) } label: {
+                        Label("TailscaleKeen", systemImage: "wifi.router")
+                    }
+                    .disabled(!vpn.running || !device.online)
+                }
+            }
+            #endif
             Section("Соединение") {
                 H2TLabelRow("Маршрут", value: routeDescription)
                 ForEach(device.ips, id: \.self) { address in
@@ -2325,6 +2348,9 @@ struct H2TConnectivityView: View {
             } footer: {
                 Text("Проверка измеряет доступ в интернет, работу публичного DNS, разрешение имён в Headscale и отклик устройства. Для проверки интернета используется Cloudflare.")
             }
+            #if os(iOS)
+            ZNetworkAlerts(vpn: vpn)
+            #endif
             Section("Автоматическое восстановление") {
                 H2TLabelRow("Состояние", value: vpn.running ? (vpn.recoveryStatus.isEmpty ? "Начинаю проверку" : vpn.recoveryStatus) : "Неактивно")
                 #if os(macOS)
@@ -2446,6 +2472,7 @@ struct ZHeadscaleApp: App {
                         case .exit, .start, .pause, .resume, .stop:
                             ZExitNodeView(vpn: vpn, requestedAction: route).id(route)
                         case .files: ZTaildropView(vpn: vpn, inboxOnly: true)
+                        case .routers: ZRouterDirectory(vpn: vpn)
                         }
                     }
                     .toolbar {

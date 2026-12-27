@@ -9,6 +9,25 @@ enum DeviceDirectoryTests {
                       os: id == "2" ? "linux" : "ios", online: online, exitNodeOption: exit,
                       exitNode: active, selfDevice: me, rxBytes: 0, txBytes: 0, relay: "", directAddress: "")
         }
+        let router = peer("2","router")
+        let me = "100.64.0.1"
+        let entry = ZRouterEndpoint(device: router, port: "8092", server: "example", owner: me, page: .files)!
+        precondition(entry.url.absoluteString == "http://100.64.0.2:8092/?tab=usb#files")
+        precondition(entry.matches([router], server:"example", owner:me))
+        precondition(!entry.matches([router,router], server:"example", owner:me))
+        precondition(!entry.matches([router], server:"other", owner:me))
+        precondition(!entry.matches([peer("2","router",online:false)], server:"example", owner:me))
+        precondition(entry.permits(URL(string:"http://100.64.0.2:8092/api/usb-download")))
+        for value in ["javascript:alert(1)", "file:///etc/hosts", "http://100.64.0.2:8092@elsewhere.example",
+                      "http://100.64.0.2:8080/", "http://100.64.0.3:8092/", "http://x@100.64.0.2:8092/"] {
+            precondition(!entry.permits(URL(string:value)))
+        }
+        for value in ["100.100.100.100","100.128.1.1","127.0.0.1","100.064.1.2","100.66.2.1:8080","100.64.1.1/32"] {
+            precondition(!ZRouterEndpoint.address(value))
+        }
+        for value in ["0","-1","65536","22/path","08092"] {
+            precondition(ZRouterEndpoint(device:router, port:value, server:"example",owner:me,page:.monitor) == nil)
+        }
         let devices = [peer("1", "My phone", me: true), peer("2", "office", exit: true), peer("3", "Garage", online: false),
                        peer("4", "Gateway", active: true), peer("5", "Garage"), peer("2", "duplicate"), peer("", "broken")]
         func list(_ filter: ZDeviceFilter = .all, _ query: String = "") -> ZDeviceDirectory {

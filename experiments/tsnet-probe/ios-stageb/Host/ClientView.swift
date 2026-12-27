@@ -458,6 +458,9 @@ struct ZNetworkView: View {
             }
         }
         Section {
+            NavigationLink { ZRouterDirectory(vpn: vpn) } label: {
+                ZShortcutLabel("TailscaleKeen", "wifi.router", value: "Панели и USB")
+            }
             NavigationLink { ZTaildropView(vpn: vpn, inboxOnly: true) } label: {
                 ZShortcutLabel("Входящие файлы", "folder.fill")
             }

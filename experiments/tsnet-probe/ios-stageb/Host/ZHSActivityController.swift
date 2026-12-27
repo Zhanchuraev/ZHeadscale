@@ -169,7 +169,8 @@ final class ZHSActivityController: ObservableObject {
         let prior = live.first?.content.state
         let started = state.activityStart(previousStart: prior?.phaseStartedAt, wasPaused: prior?.paused)
         let value = ZHSExitAttributes.ContentState(subnetCount: state.subnetCount, paused: state.pausedAt != nil,
-                                                 canPause: state.canPause, phaseStartedAt: started)
+                                                 canPause: state.canPause, phaseStartedAt: started,
+                                                 warning: state.warning, routeCount: state.routeCount)
         let content = ActivityContent(state: value, staleDate: Date().addingTimeInterval(1800))
         if let item = live.first {
             notice = nil

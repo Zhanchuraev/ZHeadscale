@@ -142,6 +142,34 @@ func (r *h2tRuntime) siteCatalog(ctx context.Context, c *local.Client, id string
 	return r.siteFetch(ctx, st, id, nil)
 }
 
+// A standby must be a different, explicitly selected node. It inherits
+// only the same named keys, never all routes or a default route.
+func (cmd h2tCommand) withSiteBackups() h2tCommand {
+	backups := cmd.SiteBackups
+	cmd.SiteBackups = nil
+	if len(backups) == 0 || len(cmd.SiteKeys)+len(backups) > 8 || len(cmd.RouteSources)+len(backups) > 64 || cmd.AcceptRoutes {
+		return cmd
+	}
+	selected := map[string][]string{}
+	for k, v := range cmd.SiteKeys {
+		selected[k] = v
+	}
+	cmd.RouteSources = slices.Clone(cmd.RouteSources)
+	cmd.SiteBackups = map[string]string{}
+	for primary, standby := range backups {
+		keys := cmd.SiteKeys[primary]
+		if len(keys) == 0 || !slices.Contains(cmd.RouteSources, primary) || standby == "" || standby == cmd.RouteOwnerID ||
+			slices.Contains(cmd.RouteSources, standby) || selected[standby] != nil {
+			continue
+		}
+		selected[standby] = keys
+		cmd.SiteBackups[primary] = standby
+		cmd.RouteSources = append(cmd.RouteSources, standby)
+	}
+	cmd.SiteKeys = selected
+	return cmd
+}
+
 // A missing or renamed list is an empty grant. Keep LAN routes and
 // complete-source selections independent of named list availability.
 func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd h2tCommand, routes []string) ([]string, *sitedns.Table) {
@@ -221,19 +249,61 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 		res := <-results
 		grouped[res.id] = res
 	}
-	slices.Sort(order)
-	for _, id := range order {
-		res := grouped[id]
-		ip, e := sitePeer(st, id)
-		if e != nil || res.err != nil {
+	type catalog struct {
+		ip    netip.Addr
+		lists map[string]peerfeed.List
+		index peerfeed.Routes
+	}
+	catalogs := map[string]catalog{}
+	reserved := map[string]bool{}
+	for _, standby := range cmd.SiteBackups {
+		reserved[standby] = true
+	}
+	for id, res := range grouped {
+		ip, err := sitePeer(st, id)
+		if err != nil || res.err != nil {
 			t.Unavailable++
 			continue
 		}
-		t.Missing += len(cmd.SiteKeys[id]) - len(res.lists)
-		routes := peerfeed.Index(owned[id], validSite)
-		for _, l := range res.lists {
+		source := catalog{ip: ip, lists: map[string]peerfeed.List{}, index: peerfeed.Index(owned[id], validSite)}
+		for _, list := range res.lists {
+			source.lists[list.Key] = list
+		}
+		catalogs[id] = source
+	}
+	slices.Sort(order)
+	for _, primary := range order {
+		if reserved[primary] {
+			continue
+		}
+		for _, key := range cmd.SiteKeys[primary] {
+			id := primary
+			source := catalogs[id]
+			list, found := source.lists[key]
+			var routes []string
+			if found {
+				routes = source.index.Intersect(list.Routes)
+			}
+			// Switch the route grant and split-DNS owner together. Never
+			// merge a standby's grants with a working primary's list.
+			if standby := cmd.SiteBackups[primary]; standby != "" && len(routes) == 0 {
+				backup := catalogs[standby]
+				if alt, ok := backup.lists[key]; ok {
+					other := backup.index.Intersect(alt.Routes)
+					if len(other) > 0 || !found {
+						id, source, list, found, routes = standby, backup, alt, true, other
+						t.Fallback++
+					}
+				}
+			}
+			if !found {
+				if source.ip.IsValid() {
+					t.Missing++
+				}
+				continue
+			}
 			var granted []netip.Prefix
-			for _, route := range routes.Intersect(l.Routes) {
+			for _, route := range routes {
 				if !seen[route] {
 					if len(filtered) >= maxIncomingRoutes {
 						continue
@@ -244,7 +314,7 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 				p, _ := netip.ParsePrefix(route)
 				granted = append(granted, p)
 			}
-			t.Add(sitedns.Binding{IP: ip, Peer: res.id, List: l, Allowed: granted})
+			t.Add(sitedns.Binding{IP: source.ip, Peer: id, List: list, Allowed: granted})
 		}
 	}
 	filtered = append(filtered, whole[:min(len(whole), maxIncomingRoutes-len(filtered))]...)
