@@ -31,7 +31,7 @@ func (runtime *h2tRuntime) selectExitNode(ctx context.Context, client *local.Cli
 		return errors.New("Tailscale не подтвердил выбор узла выхода")
 	}
 	if id != "" {
-		runtime.sites.table.Store(nil)
+		runtime.sites.reset()
 	}
 	return nil
 }

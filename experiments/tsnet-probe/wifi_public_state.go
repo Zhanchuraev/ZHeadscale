@@ -139,11 +139,8 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 			}
 		}
 	}
-	type claim struct {
-		id     string
-		prefix netip.Prefix
-	}
-	var claims []claim
+	claims := make(map[netip.Prefix]string)
+	contested := make(map[netip.Prefix]bool)
 	if len(sources) > 0 {
 		for _, peer := range st.Peer {
 			if !currentDevicePeer(peer) {
@@ -156,9 +153,31 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 			if peer.PrimaryRoutes != nil {
 				for _, other := range peer.PrimaryRoutes.All() {
 					if other.Addr().Is4() && other.Bits() > 0 {
-						claims = append(claims, claim{id, other})
+						p := other.Masked()
+						if owner, seen := claims[p]; seen && owner != id {
+							contested[p] = true
+						} else {
+							claims[p] = id
+						}
 					}
 				}
+			}
+		}
+	}
+	// Every overlapping CIDR pair is an ancestor and a descendant.
+	// Walk at most 31 parents per IPv4 route instead of scanning the
+	// tailnet for each received prefix on every refresh. Keep track of
+	// actual ambiguous claims separately from transitive conflicts.
+	ambiguous := make(map[netip.Prefix]bool)
+	for p := range contested {
+		ambiguous[p] = true
+	}
+	for p, id := range claims {
+		for bits := p.Bits() - 1; bits > 0; bits-- {
+			parent := netip.PrefixFrom(p.Addr(), bits).Masked()
+			if other, found := claims[parent]; found && (id != other || ambiguous[parent] || ambiguous[p]) {
+				contested[parent] = true
+				contested[p] = true
 			}
 		}
 	}
@@ -188,9 +207,7 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 					if !cmd.AcceptLAN {
 						continue
 					}
-				} else if sources[string(peer.ID)] != 1 || slices.ContainsFunc(claims, func(other claim) bool {
-					return other.id != string(peer.ID) && other.prefix.Overlaps(p)
-				}) {
+				} else if sources[string(peer.ID)] != 1 || contested[p] || claims[p] != string(peer.ID) {
 					// Never install a site prefix if a different peer could
 					// capture some of its traffic via a more specific route.
 					continue
@@ -201,7 +218,9 @@ func incomingFromPeers(st *ipnstate.Status, blocked []netip.Prefix, cmd h2tComma
 		}
 	}
 	slices.SortFunc(routes, func(a, b netip.Prefix) int { return a.Compare(b) })
-	if len(routes) > maxIncomingRoutes {
+	// Named-list grants must be intersected before trimming. Otherwise
+	// unrelated prefixes from a large source can hide the chosen list.
+	if len(routes) > maxIncomingRoutes && len(cmd.SiteKeys) == 0 {
 		// New public routes must not push an accepted LAN out of the tunnel.
 		slices.SortStableFunc(routes, func(a, b netip.Prefix) int {
 			if a.Addr().IsPrivate() == b.Addr().IsPrivate() {
@@ -240,16 +259,23 @@ func (r *h2tRuntime) gatewayRoutes(ctx context.Context, client *local.Client, cm
 			blocked = append(blocked, netip.PrefixFrom(ip, 32))
 		}
 	}
+	r.sites.mu.Lock()
+	generation := r.sites.generation
+	r.sites.mu.Unlock()
 	routes := incomingFromPeers(st, blocked, cmd)
 	routes, table := r.selectedSites(ctx, st, cmd, routes)
-	if r.gateway.Load() != g || r.ctx.Err() != nil || ctx.Err() != nil {
+	r.sites.mu.Lock()
+	defer r.sites.mu.Unlock()
+	if generation != r.sites.generation || r.gateway.Load() != g || r.ctx.Err() != nil || ctx.Err() != nil {
 		return []string{}, "", errors.New("Сеть изменилась во время проверки маршрутов")
 	}
 	if cmd.Action == "incomingRoutes" {
-		if st.ExitNodeStatus != nil {table=nil}
+		if st.ExitNodeStatus != nil {
+			table = nil
+		}
 		r.sites.table.Store(table)
 	}
-	return routes, own, nil
+	return routes[:min(len(routes), maxIncomingRoutes)], own, nil
 }
 
 func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, cmd h2tCommand, lookup publicLookup) h2tReply {
@@ -257,7 +283,7 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 	write := cmd.Action == "wifiGateway"
 	if write {
 		if len(cmd.SiteKeys) == 0 {
-			r.sites.table.Store(nil)
+			r.sites.reset()
 		}
 		if err := r.configureGateway(ctx, client, cmd, lookup); err != nil {
 			reply.Error = err.Error()
@@ -277,7 +303,13 @@ func (r *h2tRuntime) gatewayCommand(ctx context.Context, client *local.Client, c
 		return reply
 	}
 	if !write && err == nil {
-		reply.SiteDomains = r.sites.table.Load().Domains()
+		if t := r.sites.table.Load(); t != nil {
+			reply.SiteDomains = t.Domains()
+			reply.SiteUnavailable = t.Unavailable
+			reply.SiteMissing = t.Missing
+			reply.SiteConflicts = t.Conflicts
+			reply.SiteLimited = t.Limited
+		}
 	}
 	if reply.PublicUnavailable {
 		reply.PublicRoutes = ""

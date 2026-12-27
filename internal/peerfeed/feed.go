@@ -1,6 +1,7 @@
 // Package peerfeed exchanges named lists over a private Tailscale stream.
 // The caller authenticates the socket, never a peer name from the payload.
-// Wire v1, shared by TailscaleKeen and ZHeadscale.
+// Wire v1 is shared by TailscaleKeen and ZHeadscale. Only peers explicitly
+// advertising page support can receive a multi-frame catalog.
 package peerfeed
 
 import (
@@ -22,9 +23,11 @@ import (
 )
 
 const Port = "42587"
-const MaxLists = 256
+const PageSize = 256
+const MaxLists = 2048
 const MaxDomains = 1024
-const maxResponse = 1 << 20
+const MaxCatalogBytes = 1 << 20
+const maxResponse = MaxCatalogBytes
 
 var Err = errors.New("list exchange unavailable")
 
@@ -69,53 +72,82 @@ func (l List) Contains(p netip.Prefix) bool {
 	return false
 }
 
+// Routes indexes the current primary routes once per publisher or source.
+// Rebuilding and walking the entire owner set per list can time out a
+// catalog with many small lists, even when each list contains a single IP.
+type Routes struct {
+	valid    Valid
+	prefixes map[netip.Prefix]bool
+	ordered  []netip.Prefix
+}
+
+func Index(owned []string, valid Valid) Routes {
+	r := Routes{valid: valid, prefixes: map[netip.Prefix]bool{}}
+	for _, raw := range owned {
+		if p, e := netip.ParsePrefix(raw); e == nil && valid(p) && !r.prefixes[p] {
+			r.prefixes[p] = true
+			r.ordered = append(r.ordered, p)
+		}
+	}
+	slices.SortFunc(r.ordered, netip.Prefix.Compare)
+	return r
+}
+
 // Keep only grants covered by the current primary routes in both directions.
 // A /32 inside an aggregate remains a /32 even when two lists overlap.
-func Intersect(lists []List, keys []string, owned []string, valid Valid) []string {
-	var owners []netip.Prefix
-	for _, s := range owned {
-		if p, e := netip.ParsePrefix(s); e == nil && valid(p) {
-			owners = append(owners, p)
+func (r Routes) Intersect(values []string) []string {
+	set := map[netip.Prefix]bool{}
+	seen := map[netip.Prefix]bool{}
+	for _, raw := range values {
+		p, e := netip.ParsePrefix(raw)
+		if e != nil || !r.valid(p) || seen[p] {
+			continue
 		}
-	}
-	set := map[string]bool{}
-	for _, l := range lists {
-		if slices.Contains(keys, l.Key) {
-			for _, s := range l.Routes {
-				p, e := netip.ParsePrefix(s)
-				if e != nil || !valid(p) {
-					continue
-				}
-				for _, q := range owners {
-					if p.Overlaps(q) {
-						if p.Bits() > q.Bits() {
-							set[p.String()] = true
-						} else {
-							set[q.String()] = true
-						}
-					}
-				}
+		seen[p] = true
+		for bits := p.Bits(); bits >= 0; bits-- {
+			if r.prefixes[netip.PrefixFrom(p.Addr(), bits).Masked()] {
+				set[p] = true
+				break
 			}
 		}
+		// In prefix order all strict children are adjacent after p.
+		if p.IsSingleIP() {
+			continue
+		}
+		i, _ := slices.BinarySearchFunc(r.ordered, p, netip.Prefix.Compare)
+		for ; i < len(r.ordered) && p.Contains(r.ordered[i].Addr()); i++ {
+			set[r.ordered[i]] = true
+		}
 	}
-	a := []string{}
-	for k := range set {
-		a = append(a, k)
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p.String())
 	}
-	slices.Sort(a)
-	return a
+	slices.Sort(out)
+	return out
+}
+
+func Intersect(lists []List, keys []string, owned []string, valid Valid) []string {
+	var values []string
+	for _, l := range lists {
+		if slices.Contains(keys, l.Key) {
+			values = append(values, l.Routes...)
+		}
+	}
+	return Index(owned, valid).Intersect(values)
 }
 
 func Validate(lists []List, valid Valid, domain DomainCheck) error {
 	if len(lists) > MaxLists {
 		return Err
 	}
-	count, routes := 0, 0
+	// Bound the serialized catalog by the wire budget, regardless of CIDR count.
+	if body, err := json.Marshal(lists); err != nil || len(body) > maxResponse {
+		return Err
+	}
 	keys := map[string]bool{}
 	for _, l := range lists {
-		count += len(l.Domains)
-		routes += len(l.Routes)
-		if l.Name == "" || strings.TrimSpace(l.Name) != l.Name || utf8.RuneCountInString(l.Name) > 64 || strings.ContainsFunc(l.Name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) || l.Key != Key(l.Name) || keys[l.Key] || count > 2048 || routes > 4096 {
+		if l.Name == "" || strings.TrimSpace(l.Name) != l.Name || utf8.RuneCountInString(l.Name) > 64 || strings.ContainsFunc(l.Name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) || l.Key != Key(l.Name) || keys[l.Key] {
 			return Err
 		}
 		keys[l.Key] = true
@@ -179,30 +211,20 @@ func Exchange(ctx context.Context, dial Dial, ip netip.Addr, q Request, valid Va
 	defer stop()
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
-	if write(conn, q, 1024) != nil {
-		return Reply{}, Err
-	}
-	var r Reply
-	limit := maxResponse
-	if q.Domain != "" {
-		limit = 2048
-	}
-	if read(conn, &r, limit) != nil || r.Version != 1 || r.Source != q.Target {
+	if write(conn, wireQuery{q, q.Domain == ""}, 1024) != nil {
 		return Reply{}, Err
 	}
 	if q.Domain == "" {
-		if len(r.IPv4) > 0 || Validate(r.Lists, valid, domain) != nil {
+		return readCatalog(conn, q.Target, valid, domain)
+	}
+	var r Reply
+	if read(conn, &r, 2048) != nil || r.Version != 1 || r.Source != q.Target || len(r.Lists) != 0 || len(r.IPv4) > 32 {
+		return Reply{}, Err
+	}
+	for _, s := range r.IPv4 {
+		a, e := netip.ParseAddr(s)
+		if e != nil || !a.Is4() || !valid(netip.PrefixFrom(a, 32)) {
 			return Reply{}, Err
-		}
-	} else {
-		if len(r.Lists) != 0 || len(r.IPv4) > 32 {
-			return Reply{}, Err
-		}
-		for _, s := range r.IPv4 {
-			a, e := netip.ParseAddr(s)
-			if e != nil || !a.Is4() || !valid(netip.PrefixFrom(a, 32)) {
-				return Reply{}, Err
-			}
 		}
 	}
 	return r, nil
@@ -265,16 +287,22 @@ func Serve(ctx context.Context, ln net.Listener, handle Handler, domain DomainCh
 			if h.count > 32 {
 				return
 			}
-			var q Request
-			if read(c, &q, 1024) != nil || !q.Valid(domain) {
+			var q wireQuery
+			if read(c, &q, 1024) != nil || !q.Valid(domain) || (q.Paged && q.Domain != "") {
 				return
 			}
-			if r, e := handle(sub, c.RemoteAddr(), q); e == nil && sub.Err() == nil {
-				_ = write(c, r, maxResponse)
+			if r, e := handle(sub, c.RemoteAddr(), q.Request); e == nil && sub.Err() == nil {
+				if q.Domain != "" {
+					_ = write(c, r, 2048)
+				} else {
+					_ = writeCatalog(c, r, q.Paged)
+				}
 			}
 		}()
 	}
 }
+
+const MaxDiscoveries = 1024
 
 // A discovery lease is a bounded, volatile extension of an enabled list.
 // It never edits the user's text, increases the prefix limit or grants approval.
@@ -299,7 +327,7 @@ func (d *Discoveries) Learn(scope, key, host string) bool {
 	}
 	k := key + ":" + host
 	_, found := d.learned[k]
-	if !found && len(d.learned) >= 128 {
+	if !found && len(d.learned) >= MaxDiscoveries {
 		return false
 	}
 	d.learned[k] = now.Add(10 * time.Minute)
@@ -324,6 +352,10 @@ func (d *Discoveries) For(scope, key string) []string {
 // NewList exports only addresses from committed publications. Inactive,
 // unapproved or stale DNS answers cannot turn into a broader grant.
 func NewList(name string, entries []string, answers map[string][]string, owned []string, valid Valid) List {
+	return Index(owned, valid).NewList(name, entries, answers)
+}
+
+func (r Routes) NewList(name string, entries []string, answers map[string][]string) List {
 	l := List{Key: Key(name), Name: name, Domains: []string{}, Routes: []string{}}
 	for _, v := range entries {
 		if strings.Contains(v, ":") {
@@ -338,6 +370,6 @@ func NewList(name string, entries []string, answers map[string][]string, owned [
 			l.Routes = append(l.Routes, a+"/32")
 		}
 	}
-	l.Routes = Intersect([]List{l}, []string{l.Key}, owned, valid)
+	l.Routes = r.Intersect(l.Routes)
 	return l
 }

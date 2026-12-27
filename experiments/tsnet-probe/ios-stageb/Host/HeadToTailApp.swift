@@ -191,7 +191,7 @@ final class H2TVPNController: ObservableObject {
     private var startupReceiver: H2TStartupReceiver?
     private var startupFailure: String?
     private var heardFromStartup = false
-    private var recoveryEpoch = ""
+    @Published private(set) var recoveryEpoch = ""
 
     init() {
         autoConnectPreferred = preferences.object(forKey: "autoConnectPreferred") as? Bool ?? true
@@ -1403,7 +1403,9 @@ final class H2TVPNController: ObservableObject {
     // Bind every chunk to the same Headscale network and local node. The
     // paired channel works even when the signing profile lacks App Groups.
     func taildropMessage(_ fields: [String: String], server: String, ip: String) async throws -> Data {
-        let changed = H2TProfileUIError("Соединение изменилось. Откройте передачу файлов заново.")
+        let epoch = recoveryEpoch
+        let catalog = fields["action"] == "siteCatalog"
+        let changed = H2TProfileUIError(catalog ? "Соединение изменилось. Обновите списки." : "Соединение изменилось. Откройте передачу файлов заново.")
         guard running, !providerUnavailable, !server.isEmpty, !ip.isEmpty,
               configuredServerAddress == server, connectedIP == ip,
               let session = manager?.connection as? NETunnelProviderSession,
@@ -1415,6 +1417,7 @@ final class H2TVPNController: ObservableObject {
             sendMessage(payload) { continuation.resume(with: $0) }
         }
         guard manager?.connection === session, session.status == .connected, running,
+              !catalog || epoch == recoveryEpoch,
               configuredServerAddress == server, connectedIP == ip else { throw changed }
         return result
     }
@@ -1431,8 +1434,8 @@ final class H2TVPNController: ObservableObject {
         let config = manager?.protocolConfiguration as? NETunnelProviderProtocol
         let pairing = config?.providerConfiguration?[H2TControlChannel.configurationKey] as? Data
         let action = payload["action"] ?? ""
-        let readOnly = action == H2TVPNRuntime.messageAction || action == "status"
-        let deadline: UInt64 = readOnly ? 2 : 12
+        let readOnly = action == H2TVPNRuntime.messageAction || action == "status" || action == "siteCatalog"
+        let deadline: UInt64 = readOnly && action != "siteCatalog" ? 2 : 12
         let missing = H2TProfileUIError("Нет ответа от VPN-расширения.")
         var completed = false
         var triedLocal = false

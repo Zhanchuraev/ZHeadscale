@@ -2,6 +2,7 @@ package sitedns
 
 import (
 	"context"
+	"fmt"
 	"golang.org/x/net/dns/dnsmessage"
 	"headtotail.dev/stagea/internal/peerfeed"
 	"net"
@@ -47,7 +48,47 @@ func TestScopedQueries(t *testing.T) {
 	ask("a.video.example", dnsmessage.TypeA, 1)
 	ask("video.example", dnsmessage.TypeAAAA, 0)
 	ask("notvideo.example", dnsmessage.TypeA, -1)
+	waiting := ""
+	table.Pending = func(id string) { waiting = id }
+	b.Allowed = nil
+	table.Add(Binding{Peer: b.Peer, IP: b.IP, List: peerfeed.List{Key: peerfeed.Key("Sub"), Domains: []string{"pending.video.example"}}})
+	ask("pending.video.example", dnsmessage.TypeA, -1)
+	if waiting != b.Peer {
+		t.Fatal("missing route did not schedule refresh")
+	}
 	b.Peer = "15"
 	table.Add(b)
 	ask("video.example", dnsmessage.TypeA, -1)
+}
+
+func TestCompactSuffixesKeepExactOwnership(t *testing.T) {
+	table := &Table{Until: time.Now().Add(time.Minute)}
+	table.Add(Binding{Peer: "one", List: peerfeed.List{Key: peerfeed.Key("A"), Domains: []string{"app.example", "abc.app.example"}}})
+	table.Add(Binding{Peer: "two", List: peerfeed.List{Key: peerfeed.Key("B"), Domains: []string{"video.app.example", "notapp.example"}}})
+	if roots := table.Domains(); len(roots) != 2 || roots[0] != "app.example" || roots[1] != "notapp.example" {
+		t.Fatal(roots)
+	}
+	if b := table.Match("a.video.app.example"); b == nil || b.Peer != "two" {
+		t.Fatal("wrong owner")
+	}
+	table.Add(Binding{Peer: "one", List: peerfeed.List{Key: peerfeed.Key("A"), Domains: []string{"video.app.example"}}})
+	if table.Match("a.video.app.example") != nil || table.Conflicts != 1 {
+		t.Fatal("conflicting subdomain fell back to parent")
+	}
+}
+
+func TestOverflowCannotRedirectChild(t *testing.T) {
+	table := &Table{Until: time.Now().Add(time.Minute)}
+	names := []string{"example.org"}
+	for i := 1; i < peerfeed.MaxDomains; i++ {
+		names = append(names, fmt.Sprintf("name%d.example.org", i))
+	}
+	table.Add(Binding{Peer: "one", List: peerfeed.List{Key: peerfeed.Key("A"), Domains: names}})
+	if table.Limited || len(table.Domains()) != 1 {
+		t.Fatal("unexpected limit")
+	}
+	table.Add(Binding{Peer: "two", List: peerfeed.List{Key: peerfeed.Key("B"), Domains: []string{"new.example.org"}}})
+	if !table.Limited || len(table.Domains()) != 0 || table.Match("new.example.org") != nil {
+		t.Fatal("overflow leaked a domain")
+	}
 }

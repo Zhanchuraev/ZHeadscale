@@ -2,6 +2,7 @@ package peerfeed
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"slices"
@@ -69,5 +70,27 @@ func TestRoundtrip(t *testing.T) {
 	}
 	if _, e := query("15"); e == nil {
 		t.Fatal("wrong source")
+	}
+}
+
+func TestLargeCatalogExactIntersection(t *testing.T) {
+	var names, hosts []string
+	for i := range 5000 {
+		names = append(names, fmt.Sprintf("video-%d.example", i))
+		hosts = append(hosts, fmt.Sprintf("8.9.%d.%d/32", i/256, i%256))
+	}
+	list := List{Key("Large"), "Large", names, hosts}
+	if err := Validate([]List{list}, testPublic, testDomain); err != nil {
+		t.Fatal(err)
+	}
+	got := Intersect([]List{list}, []string{list.Key}, append(slices.Clone(hosts[:4000]), "8.9.18.0/24"), testPublic)
+	expected := append(slices.Clone(hosts[:4000]), hosts[18*256:19*256]...)
+	slices.Sort(expected)
+	if !slices.Equal(got, expected) {
+		t.Fatal("intersection changed", len(got))
+	}
+	list.Domains = []string{strings.Repeat("x", maxResponse) + ".example"}
+	if Validate([]List{list}, testPublic, testDomain) == nil {
+		t.Fatal("oversized feed")
 	}
 }

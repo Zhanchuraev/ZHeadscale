@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"headtotail.dev/stagea/internal/peerfeed"
 	"io"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
@@ -204,6 +206,46 @@ func TestScopedIncomingRoutes(t *testing.T) {
 	if got := incomingFromPeers(probe, nil, pick); len(got) != 1024 || !slices.Contains(got, "192.168.32.0/24") {
 		t.Fatal("LAN displaced", len(got))
 	}
+	t.Run("select before trimming", func(t *testing.T) {
+		list := peerfeed.List{Name: "Selected", Key: peerfeed.Key("Selected"), Domains: []string{"video.example"}, Routes: []string{many[len(many)-1], "9.9.9.9/32"}}
+		keys := []string{list.Key, peerfeed.Key("Removed")}
+		selection := pick
+		selection.SiteKeys = map[string][]string{"chosen": keys}
+		r := &h2tRuntime{ctx: t.Context()}
+		r.sites.cache = map[string]siteCache{"chosen": {address: netip.MustParseAddr("100.64.0.17"), owner: "phone", at: time.Now(), selection: peerfeed.Key(strings.Join(keys, ",")), lists: []peerfeed.List{list}}}
+		got, table := r.selectedSites(t.Context(), probe, selection, incomingFromPeers(probe, nil, selection))
+		if table == nil || table.Missing != 1 || table.Unavailable != 0 || len(got) != 2 || !slices.Contains(got, many[len(many)-1]) || !slices.Contains(got, many[0]) {
+			t.Fatal(got, table)
+		}
+		if b := table.Match("a.video.example"); b == nil || len(b.Allowed) != 1 || b.Allowed[0].String() != many[len(many)-1] {
+			t.Fatal(b)
+		}
+		r.sites.table.Store(table)
+		table.Pending("chosen")
+		if !r.sites.cache["chosen"].pending {
+			t.Fatal("missed pending grant")
+		}
+		r.sites.reset()
+		table.Pending("chosen")
+		if r.sites.cache != nil || r.sites.table.Load() != nil {
+			t.Fatal("retained stale link")
+		}
+		selection.SiteKeys = map[string][]string{"chosen": {""}}
+		got, table = r.selectedSites(t.Context(), probe, selection, incomingFromPeers(probe, nil, selection))
+		if len(got) != 1 || got[0] != many[0] || table.Unavailable != 1 {
+			t.Fatal(got, table)
+		}
+	})
+	t.Run("ambiguous prefixes do not affect siblings", func(t *testing.T) {
+		scoped := *probe
+		scoped.Peer = map[key.NodePublic]*ipnstate.PeerStatus{
+			key.NewNode().Public(): makePeer("chosen", "8.8.8.0/24", "8.8.8.1/32", "8.8.8.2/32"),
+			key.NewNode().Public(): makePeer("other", "8.8.8.1/32"),
+		}
+		if got := incomingFromPeers(&scoped, nil, pick); !slices.Equal(got, []string{"8.8.8.2/32"}) {
+			t.Fatal(got)
+		}
+	})
 	source := makePeer("chosen", "10.3.0.0/16", "8.8.8.0/24", "8.8.4.4/32", "9.9.9.9/32", "1.1.1.0/24", "8.0.0.0/12", "192.0.2.0/24", "100.64.0.1/32", "0.0.0.0/0", "::/0")
 	other := makePeer("other", "192.168.33.0/24", "1.0.0.1/32")
 	st := &ipnstate.Status{BackendState: "Running", Self: makePeer("phone", "9.9.9.9/32"),

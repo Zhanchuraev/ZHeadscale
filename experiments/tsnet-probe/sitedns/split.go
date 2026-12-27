@@ -19,24 +19,45 @@ type Binding struct {
 	Allowed []netip.Prefix
 }
 type Table struct {
-	BySuffix map[string]*Binding
-	Until    time.Time
+	BySuffix                        map[string]*Binding
+	Until                           time.Time
+	Unavailable, Missing, Conflicts int
+	Limited                         bool
+	// A validated source answer can arrive before the corresponding
+	// prefix appears in the next Headscale network map.
+	Pending func(string)
 }
 
 func (t *Table) Add(b Binding) {
+	if t.Limited {
+		return
+	}
 	if t.BySuffix == nil {
 		t.BySuffix = map[string]*Binding{}
 	}
-	for _, host := range b.List.Domains {
+	// A DNS record only needs the source, key and actually granted prefixes.
+	// Avoid retaining the source's full catalog in every table generation.
+	domains := b.List.Domains
+	b.List.Domains = nil
+	b.List.Routes = nil
+	for _, host := range domains {
 		if old, ok := t.BySuffix[host]; ok {
-			if old == nil || old.Peer != b.Peer || old.List.Key != b.List.Key {
+			if old != nil && (old.Peer != b.Peer || old.List.Key != b.List.Key) {
 				t.BySuffix[host] = nil
+				t.Conflicts++
 			}
 		} else if len(t.BySuffix) < peerfeed.MaxDomains {
 			t.BySuffix[host] = &b
+		} else {
+			// Dropping just the overflowing children would send their
+			// questions to a less-specific parent from another publisher.
+			t.Limited = true
+			t.BySuffix = nil
+			return
 		}
 	}
 }
+
 func (t *Table) Match(host string) *Binding {
 	if t == nil || time.Now().After(t.Until) {
 		return nil
@@ -56,7 +77,25 @@ func (t *Table) Domains() []string {
 	a := []string{}
 	if t != nil {
 		for k, b := range t.BySuffix {
-			if b != nil {
+			if b == nil {
+				continue
+			}
+			// iOS uses suffix matching. Avoid changing its DNS settings for
+			// each subdomain when the parent is already selected. Match()
+			// still chooses the most specific peer and rejects ambiguity.
+			covered := false
+			for name := k; ; {
+				_, suffix, ok := strings.Cut(name, ".")
+				if !ok {
+					break
+				}
+				if t.BySuffix[suffix] != nil {
+					covered = true
+					break
+				}
+				name = suffix
+			}
+			if !covered {
 				a = append(a, k)
 			}
 		}
@@ -106,6 +145,9 @@ func (t *Table) Answer(ctx context.Context, packet []byte, dial peerfeed.Dial, v
 			}
 		}
 		if len(msg.Answers) == 0 {
+			if t.Pending != nil {
+				t.Pending(b.Peer)
+			}
 			return nil, false
 		}
 	default:

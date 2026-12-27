@@ -71,6 +71,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var routeInterface = ""
     private var appliedIncoming = [String]()
     private var appliedSites = [String]()
+    private var siteStatus = ""
     private var currentReceive = H2TReceivePolicy()
     private var incomingNeedsRefresh = false
     private var gatewayMessage = "Выключено"
@@ -86,7 +87,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         else {
             let lan = currentReceive.lan ? "Локальных сетей: \(lanCount)" : ""
             let external = !currentReceive.usesExternal ? "" : (sites > 0 ? "Внешних маршрутов: \(sites)" : "Ожидаю внешние маршруты от выбранных устройств.")
-            text = [lan, external].filter { !$0.isEmpty }.joined(separator: " · ")
+            text = [lan, external, currentReceive.siteKeys.isEmpty ? "" : siteStatus].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         let warning = accepting && incomingNeedsRefresh ? "Не удалось обновить список маршрутов. Повторю автоматически." : ""
         let limit = accepting && appliedIncoming.count >= H2TWiFiRoutes.maximumIncoming
@@ -239,7 +240,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             return
         }
-        if ["taildrop-list", "taildrop-begin", "taildrop-upload", "taildrop-send",
+        if ["siteCatalog", "taildrop-list", "taildrop-begin", "taildrop-upload", "taildrop-send",
             "taildrop-progress", "taildrop-cancel", "taildrop-read", "taildrop-delete"].contains(action) {
             DispatchQueue.main.async {
                 guard messageData.count <= 144 * 1024, !self.runtimeServer.isEmpty,
@@ -249,11 +250,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     completionHandler?(self.replyData(ok: false, error: "Нет активного подключения к выбранной сети Headscale."))
                     return
                 }
-                self.forwardManagement(raw, completionHandler: completionHandler)
+                guard action == "siteCatalog" else {
+                    self.forwardManagement(raw, completionHandler: completionHandler)
+                    return
+                }
+                let session = self.generation
+                let epoch = self.recoveryEpoch
+                self.forwardManagement(raw) { response in
+                    DispatchQueue.main.async {
+                        guard session == self.generation, epoch == self.recoveryEpoch,
+                              data["server"] == self.runtimeServer, ip == self.preferences.string(forKey: "tunnelIP") else {
+                            completionHandler?(self.replyData(ok: false, error: "Сеть изменилась. Обновите списки."))
+                            return
+                        }
+                        completionHandler?(response)
+                    }
+                }
             }
             return
         }
-        guard ["status", "rename", "ping", "siteCatalog"].contains(action) else {
+        guard ["status", "rename", "ping"].contains(action) else {
             completionHandler?(replyData(ok: false, error: "Неизвестная команда VPN"))
             return
         }
@@ -345,6 +361,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if !preserveRoutes {
             appliedIncoming = []
             appliedSites = []
+            siteStatus = ""
             currentReceive = H2TReceivePolicy()
             incomingNeedsRefresh = false
             lastGateway = nil
@@ -848,6 +865,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let lan = !target.isEmpty && selected.route.allowLAN
                 let dns = target.isEmpty && selected.route.networkDNS
                 var confirmed = routes["ok"] as? Bool == true ? routes["incomingRoutes"] as? [String] : nil
+                var sourceVerified = false
                 if receivePolicy.usesExternal {
                     let ownerMatches = devices.contains { $0["self"] as? Bool == true && $0["id"] as? String == receivePolicy.ownerID }
                     // The bridge independently checks each source against its current primary routes.
@@ -855,15 +873,17 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                         guard let id = device["id"] as? String else { return false }
                         return device["self"] as? Bool == false && receivePolicy.sourceIDs.contains(id) && device["online"] as? Bool == true
                     }
-                    if !ownerMatches || !sourceOnline { confirmed = confirmed?.filter(H2TWiFiRoutes.isPrivateLAN) }
+                    sourceVerified = ownerMatches && sourceOnline
+                    if !sourceVerified { confirmed = confirmed?.filter(H2TWiFiRoutes.isPrivateLAN) }
                 }
                 let receive = accepting && target.isEmpty
                 self.incomingNeedsRefresh = receive && confirmed == nil
                 let incoming = receive ? receivePolicy.routes(confirmed: confirmed, installed: self.appliedIncoming,
                                                                local: local ?? [], jit: self.localJITEnabled) : []
+                let syncing = receive && confirmed != nil && receivePolicy.usesExternal && !receivePolicy.siteKeys.isEmpty
+                let sites = syncing && sourceVerified ? (routes["siteDomains"] as? [String] ?? []) : []
+                self.siteStatus = syncing ? receivePolicy.catalogStatus(routes, roots: sites.count, verified: sourceVerified) : ""
                 self.reportRoutes()
-                let sites = receive && confirmed != nil && receivePolicy.usesExternal && !receivePolicy.siteKeys.isEmpty
-                    ? (routes["siteDomains"] as? [String] ?? []) : []
                 let sameProfile = !starting && !self.profileNeedsReconcile && currentID == target && engineID == target
                     && lan == self.allowLocalNetwork && dns == self.useNetworkDNSInSplitTunnel
                 if sameProfile, sites == self.appliedSites,

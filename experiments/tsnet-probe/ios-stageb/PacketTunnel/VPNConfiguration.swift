@@ -179,6 +179,22 @@ struct H2TReceivePolicy: Equatable {
     var usesExternal: Bool { !sourceIDs.isEmpty && !ownerID.isEmpty && !sourceIDs.contains(ownerID) && !sourceIDs.contains("") && sourceIDs.count <= 64 }
     var enabled: Bool { legacyAll || lan || usesExternal }
 
+    func catalogStatus(_ reply: [String: Any], roots: Int, verified: Bool) -> String {
+        guard usesExternal && !siteKeys.isEmpty else { return "" }
+        guard verified else { return "Проверьте источник списков и подключение к сети." }
+        var lines = [String]()
+        let missing = reply["siteMissing"] as? Int ?? 0
+        let unavailable = reply["siteUnavailable"] as? Int ?? 0
+        if roots > 0 { lines.append("Зон DNS с поддоменами: \(roots)") }
+        if unavailable > 0 { lines.append("Недоступно источников: \(unavailable). Проверьте доступ к спискам.") }
+        if missing > 0 { lines.append("Не найдено списков: \(missing). Проверьте выбор на источнике.") }
+        if let n = reply["siteConflicts"] as? Int, n > 0 {
+            lines.append("Совпадающих доменов: \(n). Для каждого оставьте один список.")
+        }
+        if reply["siteLimited"] as? Bool == true { lines.append("DNS списков приостановлен. Оставьте до 1024 имён.") }
+        return lines.joined(separator: " · ")
+    }
+
     func routes(confirmed: [String]?, installed: [String], local: [String], jit: Bool) -> [String] {
         guard enabled else { return [] }
         if legacyAll {

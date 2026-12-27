@@ -149,9 +149,10 @@ func H2TStartAsync(control, hostname, stateDir, authKey *C.char) C.int {
 //export H2TSuspendGateway
 func H2TSuspendGateway() {
 	if runtime := activeRuntime(); runtime != nil {
-		runtime.sites.table.Store(nil)
 		runtime.gatewayEpoch.Add(1)
-		if runtime.gateway.Swap(nil) == nil {
+		previous := runtime.gateway.Swap(nil)
+		runtime.sites.reset()
+		if previous == nil {
 			return
 		}
 		go func() {

@@ -166,6 +166,17 @@ struct H2TSourceList: Decodable, Identifiable {
     let routes: [String]
     var id: String { key }
 
+    // Looking up a subdomain or an IP inside a published network should
+    // find its parent list even when the exact query isn't an entry.
+    func matches(_ text: String) -> Bool {
+        let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return term.isEmpty || name.lowercased().contains(term) ||
+            domains.contains { $0.contains(term) || term.hasSuffix("." + $0) } ||
+            routes.contains { $0.contains(term) } ||
+            H2TWiFiRoutes.matchedExternal(term, in: routes) != nil
+    }
+
     // Go encodes a nil slice as null for lists containing only one type.
     private enum CodingKeys: String, CodingKey { case key, name, domains, routes }
     init(from decoder: Decoder) throws {

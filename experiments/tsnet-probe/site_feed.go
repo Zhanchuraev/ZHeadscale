@@ -18,16 +18,39 @@ import (
 )
 
 type siteCache struct {
-	address netip.Addr
-	owner   string
-	at      time.Time
-	lists   []peerfeed.List
+	address          netip.Addr
+	owner, selection string
+	pending          bool
+	at               time.Time
+	lists            []peerfeed.List
 }
 type siteState struct {
 	mu         sync.Mutex
+	generation uint64
 	cache      map[string]siteCache
 	table      atomic.Pointer[sitedns.Table]
 	discovered peerfeed.Discoveries
+}
+
+// Only retain selected lists, never every catalog browsed from the app.
+// A response belonging to a previous link must not refill the cache.
+func (s *siteState) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.generation++
+	s.cache = nil
+	s.table.Store(nil)
+}
+
+func (s *siteState) pending(t *sitedns.Table, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.table.Load() == t {
+		if entry, ok := s.cache[id]; ok {
+			entry.pending = true
+			s.cache[id] = entry
+		}
+	}
 }
 
 func validSite(p netip.Prefix) bool { return publicIPv4(p, nil) }
@@ -56,37 +79,67 @@ func sitePeer(st *ipnstate.Status, id string) (netip.Addr, error) {
 	}
 	return addr, nil
 }
-func (r *h2tRuntime) siteFetch(ctx context.Context, st *ipnstate.Status, id string, force bool) ([]peerfeed.List, error) {
+func (r *h2tRuntime) siteFetch(ctx context.Context, st *ipnstate.Status, id string, keys []string) ([]peerfeed.List, error) {
 	ip, e := sitePeer(st, id)
 	if e != nil {
 		return nil, e
 	}
 	owner := string(st.Self.ID)
 	s := &r.sites
+	selected := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if !peerfeed.ValidKey(k) || selected[k] {
+			return nil, peerfeed.Err
+		}
+		selected[k] = true
+	}
+	selection := peerfeed.Key(strings.Join(keys, ","))
 	s.mu.Lock()
 	cached, ok := s.cache[id]
+	generation := s.generation
 	s.mu.Unlock()
-	if !force && ok && cached.owner == owner && cached.address == ip && time.Since(cached.at) < 25*time.Second {
+	ttl := 25 * time.Second
+	if cached.pending {
+		ttl = 5 * time.Second
+	}
+	if keys != nil && ok && cached.owner == owner && cached.address == ip && cached.selection == selection && time.Since(cached.at) < ttl {
 		return cached.lists, nil
 	}
+	started := time.Now()
 	data, e := peerfeed.Exchange(ctx, r.server.Dial, ip, peerfeed.Request{Version: 1, Target: id}, validSite, validDomain)
-	if e != nil {
-		return nil, e
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cache == nil || len(s.cache) >= 16 {
+	if generation != s.generation || ctx.Err() != nil {
+		return nil, peerfeed.Err
+	}
+	// Reading the catalog explicitly also flushes the next background poll,
+	// including when a previously authorized reader loses access.
+	if e != nil || keys == nil {
+		if !s.cache[id].at.After(started) {
+			delete(s.cache, id)
+		}
+		return data.Lists, e
+	}
+	lists := make([]peerfeed.List, 0, min(len(keys), len(data.Lists)))
+	for _, l := range data.Lists {
+		if selected[l.Key] {
+			lists = append(lists, l)
+		}
+	}
+	if s.cache == nil {
 		s.cache = map[string]siteCache{}
 	}
-	s.cache[id] = siteCache{ip, owner, time.Now(), data.Lists}
-	return data.Lists, nil
+	if old, ok := s.cache[id]; (ok || len(s.cache) < 8) && !old.at.After(started) {
+		s.cache[id] = siteCache{address: ip, owner: owner, selection: selection, at: time.Now(), lists: lists}
+	}
+	return lists, nil
 }
 func (r *h2tRuntime) siteCatalog(ctx context.Context, c *local.Client, id string) ([]peerfeed.List, error) {
 	st, e := c.Status(ctx)
 	if e != nil {
 		return nil, peerfeed.Err
 	}
-	return r.siteFetch(ctx, st, id, true)
+	return r.siteFetch(ctx, st, id, nil)
 }
 
 // A missing or renamed list is an empty grant. Keep LAN routes and
@@ -96,21 +149,32 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 		return routes, nil
 	}
 	t := &sitedns.Table{Until: time.Now().Add(60 * time.Second)}
+	t.Pending = func(id string) { r.sites.pending(t, id) }
 	if st == nil || st.Self == nil || string(st.Self.ID) != cmd.RouteOwnerID || cmd.AcceptRoutes || len(cmd.SiteKeys) > 8 {
 		return slices.DeleteFunc(slices.Clone(routes), func(raw string) bool { p, _ := netip.ParsePrefix(raw); return !p.Addr().IsPrivate() }), nil
 	}
 	type peerResult struct {
 		id    string
 		lists []peerfeed.List
+		err   error
 	}
 	results := make(chan peerResult, len(cmd.SiteKeys))
-	var n int
+	// Keep at most eight selected sources and respect the 8s command
+	// deadline even when all eight sources fail to answer (two waves).
+	var order []string
+	slots := make(chan struct{}, 4)
 	for peer, keys := range cmd.SiteKeys {
-		if len(keys) == 0 || !slices.Contains(cmd.RouteSources, peer) {
+		if len(keys) == 0 || len(keys) > peerfeed.MaxLists || !slices.Contains(cmd.RouteSources, peer) {
+			t.Unavailable++
 			continue
 		}
-		n++
-		go func() { ls, _ := r.siteFetch(ctx, st, peer, false); results <- peerResult{peer, ls} }()
+		order = append(order, peer)
+		go func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			ls, err := r.siteFetch(ctx, st, peer, keys)
+			results <- peerResult{peer, ls, err}
+		}()
 	}
 	byOwner := map[netip.Prefix]string{}
 	for _, peer := range st.Peer {
@@ -126,6 +190,7 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 		}
 	}
 	filtered := []string{}
+	var whole []string
 	owned := map[string][]string{}
 	for _, raw := range routes {
 		p, err := netip.ParsePrefix(raw)
@@ -133,7 +198,9 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 			continue
 		}
 		if p.Addr().IsPrivate() {
-			filtered = append(filtered, raw)
+			if len(filtered) < maxIncomingRoutes {
+				filtered = append(filtered, raw)
+			}
 			continue
 		}
 		id := byOwner[p]
@@ -141,25 +208,32 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 			continue
 		}
 		if _, ok := cmd.SiteKeys[id]; !ok {
-			filtered = append(filtered, raw)
+			whole = append(whole, raw)
 		} else {
 			owned[id] = append(owned[id], raw)
 		}
 	}
 	seen := map[string]bool{}
-	for range n {
+	// Prioritize LAN, then explicit lists, then whole-source selections.
+	// Response latency must never decide which source fits on the phone.
+	grouped := map[string]peerResult{}
+	for range order {
 		res := <-results
-		keys := cmd.SiteKeys[res.id]
-		ip, e := sitePeer(st, res.id)
-		if e != nil {
+		grouped[res.id] = res
+	}
+	slices.Sort(order)
+	for _, id := range order {
+		res := grouped[id]
+		ip, e := sitePeer(st, id)
+		if e != nil || res.err != nil {
+			t.Unavailable++
 			continue
 		}
+		t.Missing += len(cmd.SiteKeys[id]) - len(res.lists)
+		routes := peerfeed.Index(owned[id], validSite)
 		for _, l := range res.lists {
-			if !slices.Contains(keys, l.Key) {
-				continue
-			}
 			var granted []netip.Prefix
-			for _, route := range peerfeed.Intersect([]peerfeed.List{l}, []string{l.Key}, owned[res.id], validSite) {
+			for _, route := range routes.Intersect(l.Routes) {
 				if !seen[route] {
 					if len(filtered) >= maxIncomingRoutes {
 						continue
@@ -173,6 +247,7 @@ func (r *h2tRuntime) selectedSites(ctx context.Context, st *ipnstate.Status, cmd
 			t.Add(sitedns.Binding{IP: ip, Peer: res.id, List: l, Allowed: granted})
 		}
 	}
+	filtered = append(filtered, whole[:min(len(whole), maxIncomingRoutes-len(filtered))]...)
 	slices.Sort(filtered)
 	return filtered, t
 }
@@ -294,9 +369,10 @@ func (r *h2tRuntime) resolvePublished(ctx context.Context, g *wifiGateway, cmd h
 		return e
 	}
 	site := &gatewaySites{owner: cmd.RouteOwnerID, link: cmd.GatewayInterface, readers: cmd.SiteReaders, scope: scope}
+	index := peerfeed.Index(routeNames(g.public), validSite)
 	for _, name := range names {
 		if len(entries[name]) > 0 {
-			list := peerfeed.NewList(name, entries[name], answers, routeNames(g.public), validSite)
+			list := index.NewList(name, entries[name], answers)
 			list.Domains = slices.DeleteFunc(list.Domains, func(d string) bool { return !slices.Contains(cmd.SiteLists[name], d) })
 			site.lists = append(site.lists, list)
 		}

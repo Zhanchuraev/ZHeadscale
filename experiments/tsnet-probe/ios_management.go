@@ -148,6 +148,10 @@ type h2tCommand struct {
 }
 type h2tReply struct {
 	SiteDomains        []string       `json:"siteDomains,omitempty"`
+	SiteUnavailable    int            `json:"siteUnavailable,omitempty"`
+	SiteConflicts      int            `json:"siteConflicts,omitempty"`
+	SiteMissing        int            `json:"siteMissing,omitempty"`
+	SiteLimited        bool           `json:"siteLimited,omitempty"`
 	SiteCatalog        any            `json:"siteCatalog,omitempty"`
 	OK                 bool           `json:"ok"`
 	Error              string         `json:"error,omitempty"`

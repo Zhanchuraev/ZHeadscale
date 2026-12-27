@@ -177,7 +177,10 @@ struct H2TSelectedRoutesView: View {
     @State private var editing: H2TSiteList?
     @State private var removing: H2TSiteList?
     @State private var remoteLists: [String: [H2TSourceList]] = [:]
-    @State private var querying: Set<String> = []
+    @State private var requests: [String: UUID] = [:]
+    @State private var fetchedAt: [String: Date] = [:]
+    @State private var search = ""
+    private func querying(_ id: String) -> Bool { requests[id] != nil }
     @State private var listErrors: [String: String] = [:]
 
     private var locked: Bool {
@@ -238,15 +241,17 @@ struct H2TSelectedRoutesView: View {
             confirmation = false
             editing = nil
             removing = nil
-            remoteLists.removeAll()
-            listErrors.removeAll()
+            resetCatalogs()
             let edited = draft != saved
             saved = value
             draft = value
             if edited { formError = "Профиль изменился. Открыты его текущие настройки." }
         }
         .onChange(of: draft) { _, _ in formError = "" }
+        .onChange(of: vpn.recoveryEpoch) { _, _ in resetCatalogs() }
+        .onChange(of: vpn.connectedIP) { _, _ in resetCatalogs() }
         .onChange(of: vpn.routeSettingsServer) { _, current in
+            resetCatalogs()
             if current != server { editing = nil; removing = nil; confirmation = false }
         }
         .sheet(item: $editing) { row in
@@ -306,6 +311,10 @@ struct H2TSelectedRoutesView: View {
             if on { draft.sourceIDs.insert(id) } else {
                 draft.sourceIDs.remove(id)
                 draft.selectedLists.removeValue(forKey: id)
+                requests.removeValue(forKey: id)
+                fetchedAt.removeValue(forKey: id)
+                remoteLists.removeValue(forKey: id)
+                listErrors.removeValue(forKey: id)
             }
         })
     }
@@ -323,14 +332,14 @@ struct H2TSelectedRoutesView: View {
                                 Text("Приём по IP. Просмотр доменов не меняет настройки DNS.")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            ForEach(rows) { item in
+                            let results = rows.filter { $0.matches(search) }
+                            if results.isEmpty && !rows.isEmpty {
+                                Text("Совпадений нет").foregroundStyle(.secondary)
+                            }
+                            ForEach(results) { item in
                                 DisclosureGroup {
-                                    if item.domains.isEmpty {
-                                        Text("Только IPv4 и подсети").foregroundStyle(.secondary)
-                                    } else {
-                                        ForEach(item.domains, id: \.self) { name in
-                                            Text(name).font(.callout.monospaced()).textSelection(.enabled)
-                                        }
+                                    ForEach(item.domains + item.routes, id: \.self) { name in
+                                        Text(name).font(.callout.monospaced()).textSelection(.enabled)
                                     }
                                 } label: {
                                     VStack(alignment: .leading) {
@@ -341,11 +350,12 @@ struct H2TSelectedRoutesView: View {
                                     }
                                 }
                             }
+                            syncInfo(id)
                             if let message = listErrors[id] {
                                 Text(message).font(.footnote).foregroundStyle(.secondary)
                             }
-                            Button(querying.contains(id) ? "Загрузка…" : (rows.isEmpty ? "Получить списки" : "Обновить списки")) { fetchLists(id) }
-                                .disabled(querying.contains(id))
+                            Button(querying(id) ? "Загрузка…" : (rows.isEmpty ? "Получить списки" : "Обновить списки")) { fetchLists(id) }
+                                .disabled(querying(id))
                         } header: { Text(device.title) }
                         .onAppear { if saved.sourceIDs.count == 1 { fetchLists(id) } }
                     } else {
@@ -356,26 +366,50 @@ struct H2TSelectedRoutesView: View {
                 Text("Откройте маршруты заново после подключения к выбранной сети.")
             }
         }
+        .searchable(text: $search, prompt: "Список, поддомен или IPv4")
         .navigationTitle("Домены источников")
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    private func resetCatalogs() {
+        requests.removeAll()
+        remoteLists.removeAll()
+        fetchedAt.removeAll()
+        listErrors.removeAll()
+    }
+
+    @ViewBuilder private func syncInfo(_ id: String) -> some View {
+        if let updated = fetchedAt[id] {
+            HStack {
+                Text("Списков: \(remoteLists[id]?.count ?? 0)")
+                Spacer()
+                Text("Получено")
+                Text(updated, style: .time)
+            }
+            .font(.footnote).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     private func fetchLists(_ id: String) {
-        guard !querying.contains(id), let server, server == vpn.routeSettingsServer else { return }
-        querying.insert(id)
+        guard !querying(id), let server, server == vpn.routeSettingsServer else { return }
+        let request = UUID()
+        requests[id] = request
         listErrors.removeValue(forKey: id)
         let identity = draft.ownerID
         let ip = vpn.connectedIP
         Task { @MainActor in
-            defer { querying.remove(id) }
+            defer { if requests[id] == request { requests.removeValue(forKey: id) } }
             do {
                 let found = try await vpn.fetchLists(peer: id, server: server)
-                guard server == vpn.routeSettingsServer, draft.ownerID == identity,
+                guard requests[id] == request, server == vpn.routeSettingsServer, draft.ownerID == identity,
                       vpn.running, vpn.connectedIP == ip, saved.sourceIDs.contains(id) || draft.sourceIDs.contains(id) else { return }
                 remoteLists[id] = found
+                fetchedAt[id] = Date()
                 if found.isEmpty { listErrors[id] = "У источника нет активных списков." }
             } catch {
-                guard server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                guard requests[id] == request, server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                fetchedAt.removeValue(forKey: id)
                 remoteLists.removeValue(forKey: id)
                 listErrors[id] = error.localizedDescription + " На роутере откройте «Публикация маршрутов → Маршруты DNS → Доступ к спискам» и выберите этот iPhone или iPad."
             }
@@ -421,9 +455,10 @@ struct H2TSelectedRoutesView: View {
                     Toggle("Сохранённый список · " + String(key.prefix(6)), isOn: listSwitch(id, key))
                 }
             }
+            syncInfo(id)
             if let message = listErrors[id] { Text(message).font(.footnote).foregroundStyle(.secondary) }
-            Button(querying.contains(id) ? "Загрузка…" : "Обновить списки") { fetchLists(id) }
-                .disabled(querying.contains(id) || !device.online)
+            Button(querying(id) ? "Загрузка…" : "Обновить списки") { fetchLists(id) }
+                .disabled(querying(id) || !device.online)
         } label: {
             LabeledContent("Списки и DNS", value: picked == nil ? "Все маршруты" : "Выбрано \(picked?.count ?? 0)")
         }
