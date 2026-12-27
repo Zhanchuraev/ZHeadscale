@@ -48,12 +48,15 @@ def verify(path):
             sub = base + folder
             info = plistlib.loads(ipa.read(sub + "Info.plist"))
             require(info["CFBundleIdentifier"] == app_id + suffix, sub)
-            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.24.0", "38"), sub)
+            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.25.0", "39"), sub)
+            require(info.get("UIDeviceFamily") == [1, 2], "iPhone/iPad family mismatch")
             require(info["MinimumOSVersion"] == "27.2.1", "Unexpected minimum OS")
             require("ZHeadscalePersonalServer" not in info, "Personal server preset")
             if point:
                 require(info["NSExtension"]["NSExtensionPointIdentifier"] == point, sub)
             else:
+                require("UILaunchScreen" in info and len(info.get("UISupportedInterfaceOrientations~ipad", [])) == 4,
+                        "iPad launch screen or rotation missing")
                 require(info["CFBundleDisplayName"] == "ZHeadscale", sub)
                 require(info["NSSupportsLiveActivities"] and sub + "Assets.car" in members, sub)
             name = info["CFBundleExecutable"]

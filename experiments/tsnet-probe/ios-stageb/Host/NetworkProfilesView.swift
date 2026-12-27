@@ -335,15 +335,41 @@ struct H2TSelectedRoutesView: View {
     }
 
     // Reading the catalog must not change the selection or install a route.
-    // Ask only the source the user opens, not every peer when the page loads.
+    @Environment(\.scenePhase) private var scene
+
+    private var sourcesToDisplay: [String] {
+        saved.sourceIDs.union(saved.standby.values).sorted()
+    }
+
+    // Only poll peers authorized for named lists. Peers used solely for
+    // approved IP routes require an explicit catalog request from the user.
+    private func refreshCatalogs(manual: Bool) async {
+        let authorized = Set(saved.selectedLists.keys).union(saved.standby.values)
+        let owner = vpn.connectedIP
+        for id in sourcesToDisplay {
+            guard !Task.isCancelled, scene == .active, !locked, vpn.running, vpn.exitNodeID.isEmpty,
+                  vpn.routeSettingsServer == server, vpn.connectedIP == owner,
+                  vpn.selectedRoutes == saved, saved.acceptExternal else { return }
+            if !authorized.contains(id) && !(manual && (remoteLists[id] != nil || listErrors[id] != nil)) { continue }
+            guard sources.contains(where: { $0.id == id && $0.online }) else {
+                remoteLists.removeValue(forKey: id)
+                fetchedAt.removeValue(forKey: id)
+                continue
+            }
+            await requestLists(id)
+        }
+    }
+
     private var sourceDomains: some View {
         List {
             if vpn.running, vpn.routeSettingsServer == server, vpn.selectedRoutes == saved, !vpn.providerUnavailable {
-                ForEach(saved.sourceIDs.sorted(), id: \.self) { id in
+                ForEach(sourcesToDisplay, id: \.self) { id in
                     if let device = sources.first(where: { $0.id == id }), device.online {
                         Section {
                             let rows = remoteLists[id] ?? []
-                            if saved.selectedLists[id] == nil {
+                            if saved.standby.values.contains(id) {
+                                Text("Резервный источник").font(.footnote).foregroundStyle(.secondary)
+                            } else if saved.selectedLists[id] == nil {
                                 Text("Приём по IP. Просмотр доменов не меняет настройки DNS.")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
@@ -372,7 +398,7 @@ struct H2TSelectedRoutesView: View {
                             Button(querying(id) ? "Загрузка…" : (rows.isEmpty ? "Получить списки" : "Обновить списки")) { fetchLists(id) }
                                 .disabled(querying(id))
                         } header: { Text(device.title) }
-                        .onAppear { if saved.sourceIDs.count == 1 { fetchLists(id) } }
+
                     } else {
                         Text("Источник не в сети").foregroundStyle(.secondary)
                     }
@@ -381,9 +407,12 @@ struct H2TSelectedRoutesView: View {
                 Text("Откройте маршруты заново после подключения к выбранной сети.")
             }
         }
-        .refreshable {
-            for id in saved.sourceIDs.sorted() where remoteLists[id] != nil || listErrors[id] != nil {
-                await requestLists(id)
+        .refreshable { await refreshCatalogs(manual: true) }
+        .task(id: scene) {
+            guard scene == .active else { return }
+            while !Task.isCancelled {
+                await refreshCatalogs(manual: false)
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
             }
         }
         .searchable(text: $search, prompt: "Список, поддомен или IPv4")
@@ -428,12 +457,13 @@ struct H2TSelectedRoutesView: View {
                 let found = try await vpn.fetchLists(peer: id, server: server)
                 guard requests[id] == request, server == vpn.routeSettingsServer, draft.ownerID == identity,
                       vpn.running, vpn.connectedIP == ip,
-                      saved.sourceIDs.contains(id) || draft.sourceIDs.contains(id) || draft.standby.values.contains(id) else { return }
+                      sourcesToDisplay.contains(id) || draft.sourceIDs.contains(id) || draft.standby.values.contains(id) else { return }
                 remoteLists[id] = found
                 fetchedAt[id] = Date()
                 if found.isEmpty { listErrors[id] = "У источника нет активных списков." }
             } catch {
                 guard requests[id] == request, server == vpn.routeSettingsServer, draft.ownerID == identity else { return }
+                remoteLists.removeValue(forKey: id)
                 fetchedAt.removeValue(forKey: id)
                 remoteLists.removeValue(forKey: id)
                 listErrors[id] = error.localizedDescription + " На роутере откройте «Публикация маршрутов → Маршруты DNS → Доступ к спискам» и выберите этот iPhone или iPad."

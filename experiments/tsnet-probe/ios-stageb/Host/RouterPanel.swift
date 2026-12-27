@@ -105,6 +105,7 @@ struct ZRouterDetail: View {
     let peer: H2TDevice
     @State private var port = "8092"
     @State private var selected: ZRouterEndpoint?
+    @State private var native: ZRouterEndpoint?
     @State private var scope: String?
     @State private var owner = ""
 
@@ -128,12 +129,17 @@ struct ZRouterDetail: View {
                 Text("Проверьте имя и адрес перед входом. Используйте логин и пароль выбранной панели. После закрытия окна сеанс на телефоне не сохраняется.")
             }
             Section {
+                Button { native = endpoint(.monitor) } label: {
+                    Label("Управление и USB", systemImage: "wifi.router.fill")
+                }.disabled(endpoint(.monitor) == nil)
+            }
+            Section {
                 ForEach(ZRouterEndpoint.Page.allCases, id: \.rawValue) { page in
                     Button { selected = endpoint(page) } label: {
                         Label(page.title, systemImage: page.icon)
                     }
                 }
-            } header: { Text("Открыть в панели") }
+            } header: { Text("Веб-интерфейс") }
             .disabled(endpoint(.monitor) == nil)
             if endpoint(.monitor) == nil {
                 Text("Проверьте порт и доступность роутера в этой сети. После смены VPN выберите устройство заново.")
@@ -145,6 +151,7 @@ struct ZRouterDetail: View {
         .onAppear {
             if scope == nil { scope = vpn.configuredServerAddress; owner = vpn.connectedIP }
         }
+        .sheet(item: $native) { panel in ZNativePanel(vpn: vpn, endpoint: panel) }
         .sheet(item: $selected) { panel in
             ZRouterSession(vpn: vpn, panel: panel)
         }

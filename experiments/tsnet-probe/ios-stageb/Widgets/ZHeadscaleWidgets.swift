@@ -413,6 +413,8 @@ private struct ExitPresentation {
     let paused: Bool
     let canPause: Bool
     let detail: String
+    let warning: Bool
+    var destination: URL? { URL(string: warning ? "zheadscale://health" : "zheadscale://exit") }
 
     init(_ context: ActivityViewContext<ZHSExitAttributes>) {
         start = context.state.phaseStartedAt
@@ -421,21 +423,21 @@ private struct ExitPresentation {
         canPause = context.state.canPause
         // Pausing the default route must not imply that LAN routes stopped.
         let network = context.state.routeCount.map { "Маршрутов \($0)" } ?? (context.state.paused ? "VPN подключён" : "WireGuard")
-        detail = context.state.warning == true ? "Проверьте соединение" :
-            ZHSWidgetSnapshot.networkDetail(network, subnetCount: context.state.subnetCount)
+        warning = context.state.warning == true
+        detail = ZHSWidgetSnapshot.networkDetail(network, subnetCount: context.state.subnetCount)
     }
 
     var icon: String {
-        stale ? "arrow.clockwise" : (paused ? "pause.fill" : "antenna.radiowaves.left.and.right")
+        stale ? "arrow.clockwise" : warning ? "exclamationmark.triangle.fill" : (paused ? "pause.fill" : "antenna.radiowaves.left.and.right")
     }
     var title: String {
-        stale ? "Статус устарел" : (paused ? "Раздача на паузе" : "Раздача интернета")
+        stale ? "Статус устарел" : warning ? (paused ? "Пауза · сбой сети" : "Проверьте соединение") : (paused ? "Раздача на паузе" : "Раздача интернета")
     }
     var caption: String {
         stale ? "Нет свежих данных о раздаче" : detail
     }
     var timeHint: String { paused ? "Время на паузе" : "Время раздачи интернета" }
-    var tint: Color { stale ? .white : (paused ? .orange : Palette.ice) }
+    var tint: Color { stale ? .white : warning ? Palette.stop : (paused ? .orange : Palette.ice) }
 }
 
 private struct ExitControls: View {
@@ -527,7 +529,7 @@ private struct ZHSExitActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ZHSExitAttributes.self) { context in
             ExitLockScreen(info: ExitPresentation(context))
-                .widgetURL(URL(string: "zheadscale://exit"))
+                .widgetURL(ExitPresentation(context).destination)
         } dynamicIsland: { context in
             let info = ExitPresentation(context)
             return DynamicIsland {
@@ -568,7 +570,7 @@ private struct ZHSExitActivity: Widget {
                 Image(systemName: info.icon).foregroundStyle(info.tint).accessibilityLabel(Text(info.title))
             }
             .keylineTint(info.tint)
-            .widgetURL(URL(string: "zheadscale://exit"))
+            .widgetURL(info.destination)
         }
     }
 }
@@ -577,6 +579,90 @@ private struct ZHSExitActivity: Widget {
 struct ZHeadscaleWidgets: WidgetBundle {
     var body: some Widget {
         ZHSVPNWidget()
+        RoutersWidget()
         ZHSExitActivity()
+    }
+}
+
+private struct RoutersEntry: TimelineEntry {
+    let date: Date
+    let snapshot: ZRoutersSnapshot?
+    var page = 0
+}
+
+private struct RoutersProvider: TimelineProvider {
+    func placeholder(in context: Context) -> RoutersEntry {
+        let now = Date()
+        return .init(date: now, snapshot: .init(date: now, rows: [
+            .init(name: "Роутер", online: true, accessible: true, temperature: 52, alerts: 0)
+        ]))
+    }
+    func getSnapshot(in context: Context, completion: @escaping (RoutersEntry) -> Void) {
+        completion(.init(date: Date(), snapshot: ZHSWidgetStore.readRouters()))
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<RoutersEntry>) -> Void) {
+        let now = Date()
+        let value = ZHSWidgetStore.readRouters()
+        var entries = [RoutersEntry(date: now, snapshot: value)]
+        if let value {
+            for page in 1...2 {
+                let step = now.addingTimeInterval(Double(page) * 300)
+                if step < value.expires { entries.append(.init(date: step, snapshot: value, page: page)) }
+            }
+            entries.append(.init(date: value.expires, snapshot: nil))
+        }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
+    }
+}
+
+private struct RoutersOverview: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: RoutersEntry
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let value = entry.snapshot {
+                let count = family == .systemLarge ? 10 : family == .systemSmall ? 3 : 4
+                let rows = value.rows
+                let pages = max(1, (rows.count + count - 1) / count)
+                let offset = entry.page % pages * count
+                HStack {
+                    Label("\(rows.filter(\.online).count) из \(rows.count)", systemImage: "wifi.router")
+                        .font(.subheadline.bold()).accessibilityLabel("В сети \(rows.filter(\.online).count) из \(rows.count) роутеров")
+                    Spacer()
+                    Text(value.date, style: .time).font(.caption2).foregroundStyle(.secondary)
+                }
+                ForEach(Array(rows.dropFirst(offset).prefix(count).enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 5) {
+                        Image(systemName: row.online ? (row.accessible ? "circle.fill" : "lock.fill") : "wifi.slash")
+                            .font(.caption2)
+                            .foregroundStyle(row.online ? (row.accessible ? Color.green : .secondary) : .orange)
+                            .accessibilityLabel(row.online ? (row.accessible ? "В сети" : "Нет доступа") : "Не в сети")
+                        Text(row.name).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if row.alerts > 0 { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                        if let degrees = row.temperature { Text("\(degrees)°").monospacedDigit() }
+                    }.font(.caption).accessibilityElement(children: .combine)
+                }
+                if pages > 1 { Text("\(offset + 1)–\(min(rows.count, offset + count)) из \(rows.count)").font(.caption2) }
+            } else {
+                Label("Роутеры", systemImage: "wifi.router.fill").font(.headline)
+                Text("Обновите сводку в разделе «Управление и USB».").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .privacySensitive()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .containerBackground(for: .widget) { Color(uiColor: .secondarySystemGroupedBackground) }
+        .widgetURL(URL(string: "zheadscale://routers"))
+    }
+}
+
+private struct RoutersWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: ZRoutersSnapshot.kind, provider: RoutersProvider()) { entry in
+            RoutersOverview(entry: entry)
+        }
+        .configurationDisplayName("Мои роутеры")
+        .description("Доступность, температура и предупреждения последней сводки TailscaleKeen.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

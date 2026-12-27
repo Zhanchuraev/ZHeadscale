@@ -124,9 +124,25 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
     }
 }
 
+struct ZRoutersSnapshot: Codable {
+    static let kind = "ZHeadscaleRouters"
+    struct Row: Codable {
+        let name: String
+        let online, accessible: Bool
+        let temperature: Int?
+        let alerts: Int
+    }
+    let date: Date
+    let rows: [Row]
+    var expires: Date { date.addingTimeInterval(900) }
+    func fresh(at time: Date) -> Bool {
+        time >= date && time < expires && (1...129).contains(rows.count)
+    }
+}
+
 // A URL selects a confirmation screen. It never changes the VPN on its own.
 enum ZHSWidgetRoute: String, Identifiable {
-    case exit, files, routers, start, pause, resume, stop
+    case exit, files, routers, health, start, pause, resume, stop
     var id: String { rawValue }
     init?(url: URL) {
         guard url.scheme?.lowercased() == "zheadscale", let host = url.host?.lowercased(),
@@ -164,6 +180,27 @@ enum ZHSWidgetStore {
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group." + identifier)?
             .appendingPathComponent("vpn-status-v1.json", isDirectory: false)
     }()
+
+    static var routersURL: URL? {
+        container?.deletingLastPathComponent().appendingPathComponent("router-overview-v1.json")
+    }
+
+    static func updateRouters(_ value: ZRoutersSnapshot?) throws {
+        guard let file = routersURL else { throw CocoaError(.fileNoSuchFile) }
+        if let value {
+            try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtection])
+        } else if FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: ZRoutersSnapshot.kind)
+    }
+
+    static func readRouters() -> ZRoutersSnapshot? {
+        guard let file = routersURL, let data = try? Data(contentsOf: file), data.count < 65536,
+              let value = try? JSONDecoder().decode(ZRoutersSnapshot.self, from: data),
+              value.fresh(at: Date()) else { return nil }
+        return value
+    }
 
     static var alertURL: URL? {
         container?.deletingLastPathComponent().appendingPathComponent("network-alerts-v1")

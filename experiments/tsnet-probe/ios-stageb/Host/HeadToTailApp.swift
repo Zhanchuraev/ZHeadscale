@@ -2473,6 +2473,7 @@ struct ZHeadscaleApp: App {
                             ZExitNodeView(vpn: vpn, requestedAction: route).id(route)
                         case .files: ZTaildropView(vpn: vpn, inboxOnly: true)
                         case .routers: ZRouterDirectory(vpn: vpn)
+                        case .health: H2TConnectivityView(vpn: vpn)
                         }
                     }
                     .toolbar {

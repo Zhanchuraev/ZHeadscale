@@ -4,6 +4,10 @@ import Foundation
 enum WidgetTests {
     static func main() throws {
         let date = Date(timeIntervalSince1970: 100)
+        let routers = ZRoutersSnapshot(date: date, rows: [.init(name: "Router", online: true, accessible: true, temperature: 54, alerts: 1)])
+        precondition(routers.fresh(at: date) && !routers.fresh(at: date.addingTimeInterval(-1)))
+        precondition(!routers.fresh(at: routers.expires) && routers.fresh(at: date.addingTimeInterval(899)))
+        precondition(ZHSWidgetRoute(url: URL(string: "zheadscale://health")!) == .health)
         func state(_ up: Bool, _ phase: String, _ id: String = "", paused: Bool = false) -> ZHSWidgetSnapshot {
             .make(connected: up, phase: phase, exitID: id, subnets: "10.0.0.0/24, 192.168.0.0/24",
                   since: date, pausedAt: paused ? date : nil, independent: true, now: date)
