@@ -280,10 +280,17 @@ struct H2TSelectedRoutesView: View {
             Button("Применить") { apply() }.disabled(locked)
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text(receiveSummary + " " +
-                 (draft.sharePublic ? "Через это устройство: " + draft.lists.filter(\.selected).map(\.name).joined(separator: ", ") + ". Доступ зависит от правил сервера." :
-                    "Раздача публичных адресов выключена.") + " Настройки локальных сетей и Exit Node сохранятся.")
+            Text(routeConfirmation)
         }
+    }
+
+    private var routeConfirmation: String {
+        var publication = "Раздача публичных адресов выключена."
+        if draft.sharePublic {
+            let names = draft.lists.filter(\.selected).map(\.name).joined(separator: ", ")
+            publication = "Через это устройство: \(names). Доступ зависит от правил сервера."
+        }
+        return "\(receiveSummary) \(publication) Настройки локальных сетей и Exit Node сохранятся."
     }
 
     private var sources: [H2TDevice] {
