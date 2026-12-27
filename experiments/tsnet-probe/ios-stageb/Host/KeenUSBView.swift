@@ -82,12 +82,22 @@ struct ZKeenUSB: View {
         }
         .sheet(item: $export) { file in ZExportPicker(file: file) { export = nil } }
         .alert(action.rawValue, isPresented: $prompt) {
-            if action == .mkdir || action == .rename {
-                TextField("Имя", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
-            Button(action.rawValue) { apply() }
-            Button("Отмена", role: .cancel) { document = nil }
-        } message: { Text("/" + (directory?.path ?? "") + "\n" + (selected?.name ?? name)) }
+            promptControls
+        } message: { Text(verbatim: promptMessage) }
+    }
+
+    private var promptMessage: String {
+        let path: String = directory?.path ?? ""
+        let item: String = selected?.name ?? name
+        return "/\(path)\n\(item)"
+    }
+
+    @ViewBuilder private var promptControls: some View {
+        if action == .mkdir || action == .rename {
+            TextField("Имя", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        Button(action.rawValue) { apply() }
+        Button("Отмена", role: .cancel) { document = nil }
     }
 
     private func controls(_ volume: ZKeen.Disk, _ folder: ZKeen.Folder) -> some View {
