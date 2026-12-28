@@ -159,6 +159,10 @@ enum KeenPanelTests {
         try bytes.write(to: file)
         let child = "receipts/2026/test.txt"
         try ZFolderSync.install(file, entry: usb(child), in: dest)
+        // Installation consumes the temporary file. Simulate a fresh stamped
+        // download when comparing the next snapshot, as the app does.
+        precondition(!FileManager.default.fileExists(atPath: file.path))
+        try bytes.write(to: file)
         let shallow = try ZFolderSync.scan(dest)
         let nested = try ZFolderSync.scan(dest, nested: true)
         precondition(!shallow.contains { $0.name == child } && nested.contains { $0.name == child })
