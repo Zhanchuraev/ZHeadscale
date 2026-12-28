@@ -21,7 +21,7 @@ enum ZFolderSync {
         return result
     }
     static let maxSize: Int64 = 2_147_483_648
-    struct Local: Equatable {
+    struct Local: Codable, Equatable {
         let name: String
         let size: Int64
         let modified: Date?
@@ -217,6 +217,8 @@ struct ZKeenFolderSync: View {
     @State private var copying = false
     @State private var stopped = false
     @State private var progress = ""
+    @State private var saved: ZFolderSync.Batch?
+    @State private var discard = false
 
     var body: some View {
         List {
@@ -227,6 +229,7 @@ struct ZKeenFolderSync: View {
                     .disabled(manager.busy)
                     .onChange(of: nested) { _, _ in
                         selected = []
+                        saved = nil
                         plan = nil
                         progress = ""
                     }
@@ -239,7 +242,7 @@ struct ZKeenFolderSync: View {
                     Button("Остановить после файла") { stopped = true }.disabled(stopped)
                 }
             } header: { Text("Синхронизация с USB") }
-            footer: { Text("Копируются только недостающие файлы. На каждой стороне до 512 объектов, 96 папок и 8 уровней вложенности. До 2 ГиБ на файл. Нужные папки создаются при копировании. Без удаления и замены. Оставьте экран открытым.") }
+            footer: { Text("Копируются только недостающие файлы. На каждой стороне до 512 объектов, 96 папок и 8 уровней вложенности. До 2 ГиБ на файл. Нужные папки создаются при копировании. Без удаления и замены. iOS может ненадолго продолжить копирование в фоне. Для возобновления после перезапуска войдите в ту же панель и повторно выберите обе папки с тем же режимом вложенности.") }
             if let plan {
                 queue(plan)
             }
@@ -249,6 +252,20 @@ struct ZKeenFolderSync: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if let url = try? result.get() { compare(url) }
             else { manager.errorText = "Нет доступа к папке. Выберите другую папку в «Файлах»." }
+        }
+        .confirmationDialog("Забыть очередь для этой пары папок?", isPresented: $discard, titleVisibility: .visible) {
+            Button("Забыть очередь без удаления файлов", role: .destructive) {
+                guard let previous = saved else { return }
+                manager.run {
+                    var empty = previous
+                    empty.send.removeAll()
+                    empty.receive.removeAll()
+                    try ZFolderSync.Journal.save(empty, replacing: previous)
+                    saved = nil
+                    selected = []
+                }
+            }
+            Button("Отмена", role: .cancel) {}
         }
         .alert("Скопировать выбранные файлы?", isPresented: $prompt) {
             Button("Копировать") { start() }
@@ -264,6 +281,17 @@ struct ZKeenFolderSync: View {
     }
 
     @ViewBuilder private func queue(_ plan: ZFolderSync.Plan) -> some View {
+        if let saved {
+            let available = saved.remaining(plan)
+            Section("Сохранённая очередь · \(saved.count)") {
+                Text("Готово к продолжению · \(available.count). Перенесённые, изменённые или недоступные файлы повторно не отправляются.")
+                ForEach(saved.names, id: \.self) { name in
+                    Label(name, systemImage: available.contains(name) ? "arrow.right.circle" : "exclamationmark.triangle")
+                        .font(.footnote)
+                }
+                Button("Забыть очередь", role: .destructive) { discard = true }.disabled(manager.busy)
+            }
+        }
         Section("Сравнение") {
             LabeledContent("Содержимое совпало", value: String(plan.identical))
             if !plan.pending.isEmpty {
@@ -282,16 +310,16 @@ struct ZKeenFolderSync: View {
                 }
             }
             Text("При конфликте переименуйте нужную копию и сравните снова.").font(.footnote)
-            Button("Копировать выбранные · \(selected.count)") { prompt = true }
+            Button((saved == nil ? "Копировать выбранные · " : "Продолжить очередь · ") + String(selected.count)) { prompt = true }
                 .disabled(selected.isEmpty || manager.busy)
         }
-        if !plan.send.isEmpty {
+        if saved == nil && !plan.send.isEmpty {
             Section("Из «Файлов» на USB · \(plan.send.count)") {
                 Button("Выбрать все для отправки") { selected.formUnion(plan.send.map(\.name)) }
                 ForEach(plan.send, id: \.name) { row in choice(row.name, row.size) }
             }
         }
-        if !plan.receive.isEmpty {
+        if saved == nil && !plan.receive.isEmpty {
             Section("С USB в «Файлы» · \(plan.receive.count)") {
                 Button("Выбрать все для получения") { selected.formUnion(plan.receive.map(\.name)) }
                 ForEach(plan.receive, id: \.stamp) { row in choice(row.name, row.size) }
@@ -374,6 +402,12 @@ struct ZKeenFolderSync: View {
         return (parent, present)
     }
 
+    private func location(_ folder: URL, nested: Bool) throws -> ZFolderSync.Location {
+        guard let fleet = manager.fleet else { throw ZKeenError.expired }
+        return try ZFolderSync.Location(manager.api.endpoint, account: manager.account, realm: fleet.realm,
+                                        disk: disk, path: path, folder: folder, nested: nested)
+    }
+
     private func compare(_ folder: URL) {
         let recursive = nested
         stopped = false
@@ -381,12 +415,17 @@ struct ZKeenFolderSync: View {
             plan = nil
             progress = ""
             selected = []
+            saved = nil
             directory = folder
             guard folder.startAccessingSecurityScopedResource() else { throw ZKeenError.forbidden }
             defer { folder.stopAccessingSecurityScopedResource() }
             let local = try await Task.detached { try ZFolderSync.scan(folder, nested: recursive) }.value
             let (usb, _) = try await remote(recursive)
-            plan = try ZFolderSync.Plan.compare(local, usb)
+            let fresh = try ZFolderSync.Plan.compare(local, usb)
+            let scope = try location(folder, nested: recursive)
+            saved = try ZFolderSync.Journal.read().batch(at: scope)
+            selected = saved?.remaining(fresh) ?? []
+            plan = fresh
         }
     }
 
@@ -429,7 +468,13 @@ struct ZKeenFolderSync: View {
         let inbound = snapshot.receive.filter { selected.contains($0.name) }
         let recursive = nested
         let total = outbound.count + inbound.count
+        let previous = saved
+        let requested = selected
+        guard total > 0 else { return }
         manager.run {
+            let window = manager.beginTransfer()
+            defer { window.finish() }
+            try await manager.verifySelection()
             copying = true
             stopped = false
             selected = []
@@ -449,8 +494,15 @@ struct ZKeenFolderSync: View {
                   inbound.allSatisfy({ item in verified.receive.contains { $0.name == item.name && $0.stamp == item.stamp && $0.size == item.size } })
             else { throw ZKeenError.changed }
             if let free, outbound.reduce(UInt64(0), { $0 + UInt64($1.size) }) > free { throw ZKeenError.server("usb_full") }
+            let scope = try location(folder, nested: recursive)
+            var batch = previous ?? ZFolderSync.Batch(scope, send: outbound, receive: inbound)
+            guard batch.location == scope, batch.remaining(verified) == requested else { throw ZKeenError.changed }
+            try Task.checkCancellation()
+            try ZFolderSync.Journal.save(batch, replacing: previous)
+            saved = batch
             var known = Set(usb.filter(\.dir).map(\.name))
             for item in outbound {
+                try Task.checkCancellation()
                 if stopped { break }
                 progress = "\(done + 1) из \(total) · на USB · " + item.name
                 let relative = try ZFolderSync.split(item.name)
@@ -462,9 +514,14 @@ struct ZKeenFolderSync: View {
                 try await manager.api.upload(file, volume: disk.id, folder: parent, space: free)
                 guard ZFolderSync.unchangedPath(file, under: folder, relative: item.name),
                       try ZFolderSync.localItem(file, relative: item.name) == item else { throw ZKeenError.changed }
+                let before = batch
+                batch.complete(item.name)
+                try ZFolderSync.Journal.save(batch, replacing: before)
+                saved = batch.count > 0 ? batch : nil
                 done += 1
             }
             for item in inbound {
+                try Task.checkCancellation()
                 if stopped { break }
                 progress = "\(done + 1) из \(total) · с USB · " + item.name
                 let relative = try ZFolderSync.split(item.name)
@@ -472,7 +529,12 @@ struct ZKeenFolderSync: View {
                 let file = try await manager.api.download(item.named(relative.leaf), volume: disk.id, folder: parent)
                 let temporary = ZExportedFile(file)
                 defer { withExtendedLifetime(temporary) {} }
+                try Task.checkCancellation()
                 try await Task.detached { try ZFolderSync.install(file, entry: item, in: folder) }.value
+                let before = batch
+                batch.complete(item.name)
+                try ZFolderSync.Journal.save(batch, replacing: before)
+                saved = batch.count > 0 ? batch : nil
                 done += 1
             }
             success = done == total

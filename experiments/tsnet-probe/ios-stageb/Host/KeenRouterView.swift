@@ -4,6 +4,13 @@ import SwiftUI
 @MainActor
 final class ZKeenManager: ObservableObject {
     let api: ZKeenClient
+    private weak var vpn: H2TVPNController?
+    private var work: Task<Void, Never>?
+    private(set) var account = ""
+    // Only authorize a decision for a trial returned by an action in this
+    // session. Another administrator may use the same local router identity.
+    private(set) var issued: [String: ZKeen.Trial] = [:]
+    @Published var refreshInBackground = false
     @Published var signedIn = false
     @Published var busy = false
     @Published var errorText = ""
@@ -13,6 +20,7 @@ final class ZKeenManager: ObservableObject {
     @Published var widget = false
 
     init(vpn: H2TVPNController, endpoint: ZRouterEndpoint) {
+        self.vpn = vpn
         api = ZKeenClient(endpoint: endpoint) { [weak vpn] in
             guard let vpn else { return false }
             return vpn.running && !vpn.providerUnavailable &&
@@ -25,16 +33,65 @@ final class ZKeenManager: ObservableObject {
         busy = true
         errorText = ""
         notice = ""
-        Task { @MainActor in
+        work = Task { @MainActor in
             defer {
+                work = nil
                 busy = false
                 signedIn = api.signedIn
-                if !signedIn { fleet = nil; dashboard = nil; widget = false }
+                if !signedIn { fleet = nil; dashboard = nil; widget = false; account = ""; setBackground(false) }
             }
             do { try await job() }
+            catch is CancellationError { errorText = "Операция прервана. Проверьте состояние перед продолжением." }
             catch let failure as ZKeenError { errorText = failure.localizedDescription }
             catch { errorText = ZKeenError.unavailable.localizedDescription }
         }
+    }
+
+    func beginTransfer() -> ZTransferTime {
+        let transfer = work
+        return ZTransferTime { transfer?.cancel() }
+    }
+
+    func login(_ name: String, _ password: String, _ code: String) async throws {
+        try await api.login(name, password, code)
+        issued = [:]
+        account = name
+    }
+
+    func setBackground(_ enabled: Bool) {
+        refreshInBackground = enabled && widget && signedIn
+        if refreshInBackground {
+            if !ZRouterRefresh.shared.schedule(self) {
+                refreshInBackground = false
+                errorText = "iOS не разрешила фоновое обновление. Проверьте настройки приложения."
+            }
+        } else { ZRouterRefresh.shared.detach(self) }
+    }
+
+    func verifySelection() async throws {
+        guard api.signedIn, let vpn, let old = fleet else { throw ZKeenError.expired }
+        try await vpn.validateRouter(api.endpoint)
+        let current: ZKeen.Fleet = try await api.read("fleet")
+        guard current.realm == old.realm else { throw ZKeenError.changed }
+        _ = try current.verified(for: api.endpoint)
+    }
+
+    func backgroundRead() async throws {
+        guard widget, refreshInBackground, signedIn, !busy, api.signedIn, let vpn, let old = fleet else {
+            throw ZKeenError.expired
+        }
+        busy = true
+        defer {
+            busy = false
+            if !api.signedIn { signedIn = false; fleet = nil; widget = false; account = ""; setBackground(false) }
+        }
+        try await vpn.validateRouter(api.endpoint)
+        guard refreshInBackground else { throw CancellationError() }
+        let view: ZKeen.Fleet = try await api.read("fleet")
+        try Task.checkCancellation()
+        guard view.realm == old.realm, widget, refreshInBackground, api.signedIn else { throw ZKeenError.changed }
+        fleet = try view.verified(for: api.endpoint)
+        setWidget(true)
     }
 
     func refresh() async throws {
@@ -61,18 +118,25 @@ final class ZKeenManager: ObservableObject {
             } else {
                 try ZHSWidgetStore.updateRouters(nil)
                 widget = false
+                setBackground(false)
             }
         } catch { errorText = "Проверьте App Groups и разблокируйте устройство." }
     }
 
-    func perform(_ plan: ZKeen.Plan) async throws {
+    func perform(_ plan: ZKeen.Plan, trialFor router: String? = nil) async throws {
+        guard signedIn, api.signedIn, api.role == "owner" || api.role == "admin" else { throw ZKeenError.forbidden }
+        if let router { issued[router] = nil }
         let start: ZKeen.Operation = try await api.read("actions/apply", ["plan_id": plan.id])
         guard ZKeen.hex(start.id, 24) else { throw ZKeenError.pending }
         for _ in 0..<45 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
             let current: ZKeen.Operation = try await api.read("jobs/" + start.id)
             guard current.id == start.id else { throw ZKeenError.invalid }
-            if current.state == "done" { notice = "Команда выполнена."; return }
+            if current.state == "done" {
+                if let router, plan.action == "fleet-control" { issued[router] = current.trial }
+                notice = "Команда выполнена."
+                return
+            }
             if current.state != "running" { throw ZKeenError.pending }
         }
         throw ZKeenError.pending
@@ -132,7 +196,7 @@ struct ZNativePanel: View {
         .onChange(of: active, initial: true) { _, ok in
             if !ok { manager.api.close(); dismiss() }
         }
-        .onDisappear { manager.api.close() }
+        .onDisappear { manager.setBackground(false); manager.api.close() }
     }
 
     private var login: some View {
@@ -145,7 +209,7 @@ struct ZNativePanel: View {
             Button("Войти") {
                 manager.run {
                     defer { password = ""; otp = "" }
-                    try await manager.api.login(name.trimmingCharacters(in: .whitespaces), password, otp)
+                    try await manager.login(name.trimmingCharacters(in: .whitespaces), password, otp)
                     password = ""; otp = ""
                     try await manager.refresh()
                 }
@@ -196,6 +260,11 @@ struct ZNativePanel: View {
             Section {
                 Toggle("Показывать на виджете", isOn: Binding(get: { manager.widget }, set: manager.setWidget))
                     .disabled(ZHSWidgetStore.routersURL == nil)
+                if manager.widget {
+                    Toggle("Обновлять в фоне", isOn: Binding(get: { manager.refreshInBackground }, set: manager.setBackground))
+                    Text("Время запуска выбирает iOS. Нужен активный сеанс панели и подключённый VPN. При закрытии окна или завершении приложения фоновый доступ прекращается.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if !manager.widget { Button("Очистить виджет") { manager.setWidget(false) } }
             } footer: {
                 Text("При открытом списке сводка обновляется раз в минуту, в режиме энергосбережения раз в три минуты. Через 15 минут она устаревает. Для виджета нужна общая группа App Groups.")
@@ -234,6 +303,16 @@ private struct ZKeenRouterDetail: View {
                     }
                 }
             }
+            if local {
+                NavigationLink { ZKeenHistory(manager: manager, routerName: initial.title) } label: {
+                    Label("История нагрузки и трафика", systemImage: "chart.xyaxis.line")
+                }
+                if control?.pending == nil && (manager.api.role == "admin" || manager.api.role == "owner") {
+                    NavigationLink { ZKeenCatalogView(manager: manager, router: initial.title) } label: {
+                        Label("Редактировать списки роутера", systemImage: "list.bullet.rectangle")
+                    }
+                }
+            }
             if let router = detail, let report = router.report {
                 if let pending = control?.pending {
                     trial(pending)
@@ -256,7 +335,7 @@ private struct ZKeenRouterDetail: View {
                          primaryButton: .default(Text("Применить")) {
                 manager.run {
                     detail = nil; control = nil
-                    try await manager.perform(preview)
+                    try await manager.perform(preview, trialFor: initial.id)
                     try await load()
                 }
             }, secondaryButton: .cancel(Text("Отмена")) {
@@ -281,6 +360,10 @@ private struct ZKeenRouterDetail: View {
     private func preview(_ action: String, _ params: [String: Any], _ title: String) {
         manager.run {
             let proposed: ZKeen.Plan = try await manager.api.read("actions/plan", ["action": action, "params": params])
+            if action == "fleet-control" {
+                guard proposed.changes.first?.name == "Роутер", proposed.changes.first?.after == initial.ip,
+                      proposed.changes.count >= 2 else { throw ZKeenError.changed }
+            }
             purpose = title
             plan = try proposed.checked(action)
         }
@@ -321,6 +404,10 @@ private struct ZKeenRouterDetail: View {
                     }
                 }
             }
+            if let access = control.network.access, let devices = control.network.devices {
+                ZKeenGroups(manager: manager, target: initial.id, realm: realm, access: access,
+                            devices: devices, command: command).id(control.revision)
+            }
             if !local {
                 Section("Обслуживание") {
                     Button("Создать резервную копию") { command("backup", [:], "Создать копию") }
@@ -333,12 +420,12 @@ private struct ZKeenRouterDetail: View {
 
     private func trial(_ pending: ZKeen.Trial) -> some View {
         Section("Проверка связи") {
-            if pending.owner && !pending.failed && ZKeen.hex(pending.id, 32) {
+            if pending.matches(manager.issued[initial.id]) {
                 Text("На момент проверки до отката оставалось \(pending.seconds) с. Убедитесь, что сеть доступна.")
                 Button("Сохранить изменения") { decide(pending.id, "confirm") }
                 Button("Вернуть прежние настройки") { decide(pending.id, "undo") }
             } else {
-                Text(pending.failed ? "Откат не подтверждён. Откройте панель роутера." : "Изменения проверяет другой администратор.")
+                Text(pending.failed ? "Откат не подтверждён. Откройте панель роутера." : "Откройте панель, где было начато изменение. В этом сеансе подтверждение недоступно.")
             }
         }
     }
@@ -347,11 +434,9 @@ private struct ZKeenRouterDetail: View {
         manager.run {
             // Re-read over the current connection before accepting a trial. The
             // server remains responsible for expiry if the phone loses access.
-            if decision == "confirm" {
-                try await load()
-                guard let trial = control?.pending, trial.id == id, trial.owner,
-                      !trial.failed, trial.seconds > 0 else { throw ZKeenError.changed }
-            }
+            try await load()
+            guard let trial = control?.pending, trial.id == id, trial.matches(manager.issued[initial.id])
+            else { throw ZKeenError.changed }
             var params = scope
             params["id"] = id; params["decision"] = decision
             let reply: ZKeen.Acknowledgement = try await manager.api.read("fleet-decision", params)

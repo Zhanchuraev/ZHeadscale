@@ -38,7 +38,7 @@ for folder, product, bundle in (
     source = project / folder / "Info.plist"
     info = plistlib.loads(source.read_bytes())
     info.update(MinimumOSVersion="27.2.1", CFBundleName=product, CFBundleExecutable=product, CFBundleIdentifier=bundle,
-                CFBundleShortVersionString="0.28.0", CFBundleVersion="42",
+                CFBundleShortVersionString="0.29.0", CFBundleVersion="43",
                 CFBundleDevelopmentRegion="ru", CFBundleLocalizations=["ru"])
     info.update(CFBundleSupportedPlatforms=["iPhoneOS"], UIDeviceFamily=[1, 2])
     if folder == "Host":

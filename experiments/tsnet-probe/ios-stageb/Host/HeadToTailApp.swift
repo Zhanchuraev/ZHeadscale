@@ -1435,6 +1435,25 @@ final class H2TVPNController: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    // Recheck the live VPN map before any scheduled panel read. A cached IP
+    // alone does not establish that the address still belongs to this router.
+    func validateRouter(_ endpoint: ZRouterEndpoint) async throws {
+        let epoch = recoveryEpoch
+        guard running, !providerUnavailable, !epoch.isEmpty, !controlInProgress,
+              manager?.connection.status == .connected,
+              endpoint.matches(devices, server: configuredServerAddress, owner: connectedIP) else { throw ZKeenError.changed }
+        let reply: H2TReply = await withCheckedContinuation { result in
+            send(action: "status", value: "") { result.resume(returning: $0) }
+        }
+        try Task.checkCancellation()
+        guard running, recoveryEpoch == epoch, manager?.connection.status == .connected,
+              reply.ok, let snapshot = reply.snapshot, snapshot.ok,
+              endpoint.matches(snapshot.devices ?? [], server: configuredServerAddress, owner: connectedIP)
+        else { throw ZKeenError.changed }
+    }
+    #endif
+
     // Bind every chunk to the same Headscale network and local node. The
     // paired channel works even when the signing profile lacks App Groups.
     func taildropMessage(_ fields: [String: String], server: String, ip: String) async throws -> Data {
@@ -2483,6 +2502,8 @@ struct ZHeadscaleApp: App {
     @AppStorage("headscaleControlURL") private var controlURL = H2TConfig.defaultControlURL
     @AppStorage("headscaleNodeName") private var nodeName = "iphone"
     @AppStorage("lastCustomHeadscaleURL") private var lastCustom = ""
+
+    init() { ZRouterRefresh.shared.register() }
 
     private var currentServer: String { vpn.configuredServerAddress ?? controlURL }
 

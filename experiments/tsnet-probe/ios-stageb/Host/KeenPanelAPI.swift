@@ -127,25 +127,56 @@ enum ZKeen {
         struct Settings: Decodable { let accept_dns, accept_routes: Bool }
         let settings: Settings
         let lists: [ListItem]?
+        let access: GroupAccess?
+        let devices: [LANDevice]?
     }
-    struct Trial: Decodable { let id: String; let owner, failed: Bool; let seconds: Int }
+    struct Trial: Decodable {
+        let id: String
+        let owner, failed: Bool
+        let seconds: Int
+        let action: String?
+        func matches(_ issued: Trial?) -> Bool {
+            guard let issued, owner, !failed, issued.owner, !issued.failed, (1...120).contains(seconds),
+                  ZKeen.hex(id, 32), issued.id == id, let action, issued.action == action else { return false }
+            return ["settings", "list", "policy"].contains(action)
+        }
+    }
     struct Control: Decodable {
         let source, revision: String
         let pending: Trial?
         let network: Network
     }
-    struct Operation: Decodable { let id: String; let state: String }
+    struct Operation: Decodable {
+        let id, state: String
+        let trial: Trial?
+        private enum Keys: String, CodingKey { case id, state, result }
+        private struct Receipt: Decodable { let ok: Bool; let pending: Trial? }
+        init(from decoder: Decoder) throws {
+            let item = try decoder.container(keyedBy: Keys.self)
+            id = try item.decode(String.self, forKey: .id)
+            state = try item.decode(String.self, forKey: .state)
+            let result = try? item.decode(Receipt.self, forKey: .result)
+            trial = state == "done" && result?.ok == true ? result?.pending : nil
+        }
+    }
     struct Plan: Decodable, Identifiable {
         struct Change: Decodable {
             let name, before, after: String
+            let afterItems: [String]?
+            let afterFlag: Bool?
             enum Key: String, CodingKey { case name, before, after }
             init(from decoder: Decoder) throws {
                 let obj = try decoder.container(keyedBy: Key.self)
                 func value(_ key: Key) throws -> String {
                     if let flag = try? obj.decode(Bool.self, forKey: key) { return flag ? "Вкл." : "Выкл." }
+                    if let values = try? obj.decode([String].self, forKey: key) {
+                        return values.isEmpty ? "—" : values.joined(separator: ", ")
+                    }
                     return try obj.decode(String.self, forKey: key)
                 }
                 name = try obj.decode(String.self, forKey: .name)
+                afterItems = try? obj.decode([String].self, forKey: .after)
+                afterFlag = try? obj.decode(Bool.self, forKey: .after)
                 before = try value(.before)
                 after = try value(.after)
             }
@@ -153,6 +184,7 @@ enum ZKeen {
         let id, action: String
         let message: String?
         let changes: [Change]
+        let catalog: [CatalogRow]?
         func checked(_ expected: String) throws -> Plan {
             guard ["wake", "fleet-wake", "fleet-control"].contains(expected),
                   action == expected, ZKeen.hex(id, 32), message?.isEmpty == false, changes.count <= 64,
@@ -247,7 +279,7 @@ enum ZKeen {
     }
     static func target(_ panel: ZRouterEndpoint, _ path: String, query: [String: String] = [:]) throws -> URL {
         let paths = ["session","login","logout","fleet","dashboard","fleet-read","route-sync","fleet-control","fleet-decision",
-                     "actions/plan","actions/apply","actions/cancel","usb-manager","share-usb-prepare","usb-download","usb-upload"]
+                     "monitor/history","public-routes","actions/plan","actions/apply","actions/cancel","usb-manager","share-usb-prepare","usb-download","usb-upload"]
         guard paths.contains(path) || path.hasPrefix("jobs/") && hex(String(path.dropFirst(5)), 24),
               var parts = URLComponents(url: panel.url, resolvingAgainstBaseURL: false) else { throw ZKeenError.invalid }
         parts.path = "/api/" + path
@@ -322,6 +354,7 @@ final class ZKeenClient {
                 req.httpBody = try JSONSerialization.data(withJSONObject: body)
             }
         }
+        if path == "actions/plan", (req.httpBody?.count ?? 0) > 1024 * 1024 { throw ZKeenError.oversized }
         if path == "dashboard" { req.setValue("summary", forHTTPHeaderField: "X-Panel-Jobs") }
         return req
     }
@@ -367,12 +400,17 @@ final class ZKeenClient {
         return http
     }
 
-    func read<T: Decodable>(_ path: String, _ body: [String: Any]? = nil) async throws -> T {
-        let req = try request(path, body)
+    func read<T: Decodable>(_ path: String, _ body: [String: Any]? = nil, query: [String: String] = [:]) async throws -> T {
+        let req = try request(path, body, query: query)
         let (data, response) = try await Self.read(session, req)
         let http = try validate(response, req, data)
         guard http.mimeType == "application/json", let decoded = try? JSONDecoder().decode(T.self, from: data) else {
             throw ZKeenError.invalid
+        }
+        // A later panel may add per-list options that this build cannot
+        // preserve. Do not let Codable drop such fields during a rewrite.
+        if path == "public-routes" || (decoded as? ZKeen.Plan)?.action == "public_routes" {
+            try ZKeen.Catalog.validateFields(data)
         }
         if path == "session" || path == "login" {
             guard let state = decoded as? ZKeen.Session, ZKeen.token(state.csrf),
