@@ -4,12 +4,31 @@ import Foundation
 // contents match. Even case or Unicode-normalization collisions reserve a name.
 enum ZFolderSync {
     static let maxItems = 512
+    static let maxFolders = 96
+    static let maxDepth = 8
+
+    static func split(_ name: String) throws -> (folder: String, leaf: String) {
+        let parts = name.components(separatedBy: "/")
+        guard !name.isEmpty, ZKeen.safePath(name), parts.count <= maxDepth + 1,
+              let leaf = parts.last else { throw ZKeenError.changed }
+        return (parts.dropLast().joined(separator: "/"), leaf)
+    }
+    static func joined(_ directory: String, _ path: String) throws -> String {
+        var result = directory
+        for component in path.split(separator: "/", omittingEmptySubsequences: false) {
+            result = try ZKeen.join(result, String(component))
+        }
+        return result
+    }
     static let maxSize: Int64 = 2_147_483_648
     struct Local: Equatable {
         let name: String
         let size: Int64
         let modified: Date?
-        var transferable: Bool { ZKeen.validName(name) && (0...maxSize).contains(size) && modified != nil }
+        var directory = false
+        var transferable: Bool {
+            !directory && (try? ZFolderSync.split(name)) != nil && (0...maxSize).contains(size) && modified != nil
+        }
     }
     struct Plan {
         let send: [Local]
@@ -27,6 +46,9 @@ enum ZFolderSync {
             var conflicts: [String] = []
             var excluded = 0
             var same = 0
+            // A parent is traversable only after its spelling and type were
+            // checked. A conflicting directory blocks its whole subtree.
+            var folders: Set<String> = [""]
             for key in Set(left.keys).union(right.keys).sorted() {
                 let phone = left[key] ?? []
                 let usb = right[key] ?? []
@@ -36,8 +58,17 @@ enum ZFolderSync {
                 }
                 let a = phone.first
                 let b = usb.first
+                guard let name = a?.name ?? b?.name, let split = try? ZFolderSync.split(name),
+                      folders.contains(split.folder) else { excluded += 1; continue }
+                if a?.directory == true || b?.dir == true {
+                    if (a == nil || a?.directory == true) && (b == nil || b?.dir == true) &&
+                        b?.partial != true && (a == nil || b == nil || a?.name == b?.name) {
+                        folders.insert(name)
+                    } else { conflicts.append(name) }
+                    continue
+                }
                 let canSend = a?.transferable == true
-                let canReceive = b.map { !$0.dir && $0.partial != true && ZKeen.validName($0.name) &&
+                let canReceive = b.map { !$0.dir && $0.partial != true &&
                     ZKeen.hex($0.stamp,64) && (0...maxSize).contains($0.size) } ?? false
                 if let a, let b {
                     if canSend && canReceive && a.name == b.name && a.size == b.size { same += 1 }
@@ -52,25 +83,70 @@ enum ZFolderSync {
         }
     }
 
-    static func localItem(_ url: URL) throws -> Local {
-        let fresh = URL(fileURLWithPath: url.path)
-        let attrs = try fresh.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey])
-        let regular = attrs.isRegularFile == true && attrs.isSymbolicLink == false
-        return Local(name: url.lastPathComponent, size: regular ? Int64(attrs.fileSize ?? -1) : -1,
-                     modified: regular ? attrs.contentModificationDate : nil)
+    static func unchangedPath(_ url: URL, under root: URL, relative: String) -> Bool {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let expected = relative.isEmpty ? base : base.appendingPathComponent(relative)
+        return url.resolvingSymlinksInPath().standardizedFileURL.path == expected.standardizedFileURL.path
     }
 
-    static func scan(_ folder: URL) throws -> [Local] {
-        let attrs = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard folder.isFileURL, attrs.isDirectory == true, attrs.isSymbolicLink == false else { throw ZKeenError.changed }
-        let items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        guard items.count <= maxItems else { throw ZKeenError.oversized }
-        return try items.map(localItem)
+    static func localItem(_ url: URL, relative: String? = nil) throws -> Local {
+        let fresh = URL(fileURLWithPath: url.path)
+        let attrs = try fresh.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isPackageKey,
+                                                      .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey])
+        let regular = attrs.isRegularFile == true && attrs.isSymbolicLink == false
+        let directory = attrs.isDirectory == true && attrs.isSymbolicLink == false && attrs.isPackage != true
+        return Local(name: relative ?? url.lastPathComponent, size: regular ? Int64(attrs.fileSize ?? -1) : -1,
+                     modified: regular ? attrs.contentModificationDate : nil, directory: directory)
+    }
+
+    static func scan(_ folder: URL, nested: Bool = false) throws -> [Local] {
+        var items: [Local] = []
+        var queue: [(URL,String)] = [(folder, "")]
+        var count = 0
+        while let (current, prefix) = queue.popLast() {
+            count += 1
+            guard count <= maxFolders else { throw ZKeenError.oversized }
+            guard current.isFileURL, unchangedPath(current, under: folder, relative: prefix),
+                  try localItem(current).directory else { throw ZKeenError.changed }
+            let children = try FileManager.default.contentsOfDirectory(at: current, includingPropertiesForKeys: nil,
+                                                                       options: [.skipsHiddenFiles])
+            guard items.count + children.count <= maxItems else { throw ZKeenError.oversized }
+            for child in children {
+                let name = child.lastPathComponent
+                let relative = prefix.isEmpty ? name : prefix + "/" + name
+                let row = try localItem(child, relative: relative)
+                items.append(row)
+                guard nested, row.directory, ZKeen.validName(name) else { continue }
+                guard relative.split(separator: "/").count <= maxDepth else { throw ZKeenError.oversized }
+                queue.append((child,relative))
+            }
+        }
+        return items
+    }
+
+    // Only descend into real directories, checking every component again
+    // immediately before transfer. Never follow a symlink or a file package.
+    static func target(_ root: URL, relative: String, create: Bool) throws -> URL {
+        let parts = try split(relative)
+        var directory = root
+        guard root.isFileURL, try localItem(root).directory else { throw ZKeenError.changed }
+        var prefix = ""
+        for component in parts.folder.split(separator: "/") {
+            prefix = try ZKeen.join(prefix, String(component))
+            directory = directory.appendingPathComponent(String(component), isDirectory: true)
+            if create && !FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+            guard unchangedPath(directory, under: root, relative: prefix), try localItem(directory).directory
+            else { throw ZKeenError.changed }
+        }
+        return directory.appendingPathComponent(parts.leaf, isDirectory: false)
     }
 
     static func install(_ file: URL, entry: ZKeen.Entry, in folder: URL) throws {
-        guard file.lastPathComponent == entry.name, ZKeen.validName(entry.name) else { throw ZKeenError.invalid }
-        let target = folder.appendingPathComponent(entry.name, isDirectory: false)
+        let name = try split(entry.name)
+        guard file.lastPathComponent == name.leaf, !entry.dir else { throw ZKeenError.invalid }
+        let target = try ZFolderSync.target(folder, relative: entry.name, create: true)
         // moveItem refuses an existing destination, including a file created
         // while the stamped download was in flight.
         try FileManager.default.moveItem(at: file, to: target)
@@ -89,6 +165,7 @@ struct ZKeenFolderSync: View {
     let refresh: @MainActor () async throws -> Void
     @State private var directory: URL?
     @State private var picking = false
+    @State private var nested = false
     @State private var plan: ZFolderSync.Plan?
     @State private var selected = Set<String>()
     @State private var prompt = false
@@ -101,6 +178,13 @@ struct ZKeenFolderSync: View {
             ZKeenFeedback(manager: manager)
             Section {
                 Text(disk.name + " /" + path)
+                Toggle("Включая вложенные папки", isOn: $nested)
+                    .disabled(manager.busy)
+                    .onChange(of: nested) { _, _ in
+                        selected = []
+                        plan = nil
+                        progress = ""
+                    }
                 Button("Выбрать папку в «Файлах»") { picking = true }.disabled(manager.busy)
                 if let directory {
                     Button("Сравнить снова · " + directory.lastPathComponent) { compare(directory) }.disabled(manager.busy)
@@ -110,7 +194,7 @@ struct ZKeenFolderSync: View {
                     Button("Остановить после файла") { stopped = true }.disabled(stopped)
                 }
             } header: { Text("Синхронизация с USB") }
-            footer: { Text("Только недостающие файлы верхнего уровня. До 512 объектов в каждой папке, до 2 ГиБ на файл. Без удаления и замены. Оставьте экран открытым до завершения.") }
+            footer: { Text("Копируются только недостающие файлы. На каждой стороне до 512 объектов, 96 папок и 8 уровней вложенности. До 2 ГиБ на файл. Нужные папки создаются при копировании. Без удаления и замены. Оставьте экран открытым.") }
             if let plan {
                 queue(plan)
             }
@@ -169,15 +253,15 @@ struct ZKeenFolderSync: View {
         }
     }
 
-    private func remote() async throws -> ([ZKeen.Entry], UInt64?) {
+    private func list(_ current: String) async throws -> ([ZKeen.Entry], UInt64?) {
         var entries: [ZKeen.Entry] = []
         var offset = 0
         var directoryStamp: String?
         while offset < ZFolderSync.maxItems {
-            let input: [String: Any] = ["action": "list", "volume": disk.id, "path": path, "offset": offset]
+            let input: [String: Any] = ["action": "list", "volume": disk.id, "path": current, "offset": offset]
             let reply: ZKeen.Folder = try await manager.api.read("usb-manager", input)
-            let page = try reply.checked(disk.id, path, offset)
-            guard !page.setup, page.path == path, page.volumes?.first(where: { $0.id == disk.id })?.base == disk.base else {
+            let page = try reply.checked(disk.id, current, offset)
+            guard !page.setup, page.path == current, page.volumes?.first(where: { $0.id == disk.id })?.base == disk.base else {
                 throw ZKeenError.changed
             }
             if offset == 0 { directoryStamp = page.directory_stamp }
@@ -192,7 +276,53 @@ struct ZKeenFolderSync: View {
         throw ZKeenError.oversized
     }
 
+    private func remote(_ recursive: Bool) async throws -> ([ZKeen.Entry], UInt64?) {
+        var queue = [""]
+        var result: [ZKeen.Entry] = []
+        var free: UInt64?
+        var count = 0
+        while let prefix = queue.popLast() {
+            if stopped { throw CancellationError() }
+            count += 1
+            guard count <= ZFolderSync.maxFolders else { throw ZKeenError.oversized }
+            let current = prefix.isEmpty ? path : try ZFolderSync.joined(path, prefix)
+            let (items, available) = try await list(current)
+            if prefix.isEmpty { free = available }
+            guard items.count + result.count <= ZFolderSync.maxItems else { throw ZKeenError.oversized }
+            for item in items {
+                let relative = try ZKeen.join(prefix, item.name)
+                result.append(item.named(relative))
+                if recursive && item.dir && item.partial != true {
+                    guard relative.split(separator: "/").count <= ZFolderSync.maxDepth else { throw ZKeenError.oversized }
+                    queue.append(relative)
+                }
+            }
+        }
+        return (result, free)
+    }
+
+    private func uploadParent(_ folder: String, known: Set<String>) async throws -> (String, Set<String>) {
+        var present = known
+        var parent = path
+        var relative = ""
+        for part in folder.split(separator: "/") {
+            let name = String(part)
+            relative = try ZKeen.join(relative, name)
+            let next = try ZKeen.join(parent, name)
+            if !present.contains(relative) {
+                let input: [String: Any] = ["action": "mkdir", "volume": disk.id, "path": parent, "name": name]
+                let created: ZKeen.Acknowledgement = try await manager.api.read("usb-manager", input)
+                guard created.ok else { throw ZKeenError.pending }
+                present.insert(relative)
+            }
+            parent = next
+        }
+        return (parent, present)
+    }
+
     private func compare(_ folder: URL) {
+        let recursive = nested
+        stopped = false
         manager.run {
             plan = nil
             progress = ""
@@ -200,8 +330,8 @@ struct ZKeenFolderSync: View {
             directory = folder
             guard folder.startAccessingSecurityScopedResource() else { throw ZKeenError.forbidden }
             defer { folder.stopAccessingSecurityScopedResource() }
-            let local = try await Task.detached { try ZFolderSync.scan(folder) }.value
-            let (usb, _) = try await remote()
+            let local = try await Task.detached { try ZFolderSync.scan(folder, nested: recursive) }.value
+            let (usb, _) = try await remote(recursive)
             plan = try ZFolderSync.Plan.compare(local, usb)
         }
     }
@@ -210,6 +340,7 @@ struct ZKeenFolderSync: View {
         guard let snapshot = plan, let folder = directory, !selected.isEmpty else { return }
         let outbound = snapshot.send.filter { selected.contains($0.name) }
         let inbound = snapshot.receive.filter { selected.contains($0.name) }
+        let recursive = nested
         let total = outbound.count + inbound.count
         manager.run {
             copying = true
@@ -224,26 +355,34 @@ struct ZKeenFolderSync: View {
             }
             guard folder.startAccessingSecurityScopedResource() else { throw ZKeenError.forbidden }
             defer { folder.stopAccessingSecurityScopedResource() }
-            let local = try await Task.detached { try ZFolderSync.scan(folder) }.value
-            let (usb, free) = try await remote()
+            let local = try await Task.detached { try ZFolderSync.scan(folder, nested: recursive) }.value
+            let (usb, free) = try await remote(recursive)
             let verified = try ZFolderSync.Plan.compare(local, usb)
             guard outbound.allSatisfy({ verified.send.contains($0) }),
                   inbound.allSatisfy({ item in verified.receive.contains { $0.name == item.name && $0.stamp == item.stamp && $0.size == item.size } })
             else { throw ZKeenError.changed }
             if let free, outbound.reduce(UInt64(0), { $0 + UInt64($1.size) }) > free { throw ZKeenError.server("usb_full") }
+            var known = Set(usb.filter(\.dir).map(\.name))
             for item in outbound {
                 if stopped { break }
                 progress = "\(done + 1) из \(total) · на USB · " + item.name
-                let file = folder.appendingPathComponent(item.name, isDirectory: false)
-                guard try ZFolderSync.localItem(file) == item else { throw ZKeenError.changed }
-                try await manager.api.upload(file, volume: disk.id, folder: path, space: free)
-                guard try ZFolderSync.localItem(file) == item else { throw ZKeenError.changed }
+                let relative = try ZFolderSync.split(item.name)
+                let (parent, folders) = try await uploadParent(relative.folder, known: known)
+                known = folders
+                let file = try ZFolderSync.target(folder, relative: item.name, create: false)
+                guard ZFolderSync.unchangedPath(file, under: folder, relative: item.name),
+                      try ZFolderSync.localItem(file, relative: item.name) == item else { throw ZKeenError.changed }
+                try await manager.api.upload(file, volume: disk.id, folder: parent, space: free)
+                guard ZFolderSync.unchangedPath(file, under: folder, relative: item.name),
+                      try ZFolderSync.localItem(file, relative: item.name) == item else { throw ZKeenError.changed }
                 done += 1
             }
             for item in inbound {
                 if stopped { break }
                 progress = "\(done + 1) из \(total) · с USB · " + item.name
-                let file = try await manager.api.download(item, volume: disk.id, folder: path)
+                let relative = try ZFolderSync.split(item.name)
+                let parent = relative.folder.isEmpty ? path : try ZFolderSync.joined(path, relative.folder)
+                let file = try await manager.api.download(item.named(relative.leaf), volume: disk.id, folder: parent)
                 let temporary = ZExportedFile(file)
                 defer { withExtendedLifetime(temporary) {} }
                 try await Task.detached { try ZFolderSync.install(file, entry: item, in: folder) }.value

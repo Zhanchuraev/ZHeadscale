@@ -120,7 +120,7 @@ def verify_bundle(ipa, folder, executable, suffix, principal, required):
     info = plistlib.loads(ipa.read(str(info_path)))
     if (info["CFBundleIdentifier"] != APP_ID + suffix or info["CFBundleExecutable"] != executable or
             "H2TAppGroup" in info or info["MinimumOSVersion"] != "27.2.1" or
-            info["CFBundleShortVersionString"] != "0.26.0" or info["CFBundleVersion"] != "40" or
+            info["CFBundleShortVersionString"] != "0.27.0" or info["CFBundleVersion"] != "41" or
             info["CFBundleDevelopmentRegion"] != "ru"):
         raise ValueError(f"Bundle metadata does not match {folder}")
     if suffix == ".ZHeadscaleWidgets":
@@ -167,7 +167,7 @@ def verify_bundle(ipa, folder, executable, suffix, principal, required):
         version = json.loads(ipa.read(str(index / "version.json")))
         if not version.get("version"):
             raise ValueError(f"{executable}: missing App Intents version")
-        for command in ("Start", "Pause", "Resume", "Stop", "Connect", "Disconnect", "Refresh", "RouterFilter", "RouterNext"):
+        for command in ("Start", "Pause", "Resume", "Stop", "Connect", "Disconnect", "Refresh", "RouterNext", "RouterFilter", "RoutesPause", "RoutesResume"):
             name = f"ZHS{command}Intent"
             action = data["actions"][name]
             perform = b"_$s" + action["mangledTypeName"].encode("ascii") + b"7perform"

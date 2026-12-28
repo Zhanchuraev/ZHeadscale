@@ -225,6 +225,15 @@ private struct VPNWidgetView: View {
                             Link(destination: url) { Image(systemName: "folder.fill").frame(minWidth: 36, minHeight: 32) }
                                 .accessibilityLabel("Открыть входящие файлы")
                         }
+                        if let enabled = entry.status?.externalRoutes {
+                            ZHSControlButton(enabled ? .routesPause : .routesResume) {
+                                Image(systemName: enabled ? "arrow.triangle.branch" : "pause.circle")
+                                    .foregroundStyle(enabled ? accent : Color.orange)
+                                    .frame(minWidth: 36, minHeight: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(enabled ? "Приостановить внешние маршруты" : "Возобновить внешние маршруты")
+                        }
                         if let url = URL(string: "zheadscale://routers") {
                             Link(destination: url) { Image(systemName: "wifi.router.fill").frame(minWidth: 36, minHeight: 32) }
                                 .accessibilityLabel("Открыть панели роутеров")

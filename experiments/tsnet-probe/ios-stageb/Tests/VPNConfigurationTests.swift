@@ -231,6 +231,21 @@ struct VPNConfigurationTests {
         precondition(scoped.siteKeys == ["router": ["video"]] && scoped.readers == ["office"])
         precondition(scopedGateway.receivePolicy(scope: otherServer).readers.isEmpty)
         precondition(scoped.usesExternal && scoped.sourceIDs == ["router", "office"] && !scoped.lan && !scoped.legacyAll)
+        var mixedGateway = sites
+        mixedGateway["acceptLAN"] = true
+        mixedGateway["otherSetting"] = "untouched"
+        let pauseValues = H2TVPNPreferences.WiFiGateway.changingReception(mixedGateway, scope: key, enabled: false)!
+        let pausedGateway = H2TVPNPreferences.WiFiGateway(pauseValues)
+        let pausedReception = pausedGateway.receivePolicy(scope: key)
+        precondition(pausedReception.lan && !pausedReception.usesExternal && pausedReception.siteKeys.isEmpty)
+        precondition(pausedReception.readers == scoped.readers && pausedGateway.sameLocalAndExit(as: scopedGateway))
+        precondition(pausedGateway.receivePolicy(scope: key, includePaused: true).sourceIDs == scoped.sourceIDs)
+        precondition(pausedGateway.siteReception(scope: key) == false && pausedGateway.siteReception(scope: nil) == nil)
+        precondition(H2TVPNPreferences.WiFiGateway.changingReception(pauseValues, scope: key, enabled: false) == nil)
+        precondition(H2TVPNPreferences.WiFiGateway.changingReception(pauseValues, scope: "other", enabled: true) == nil)
+        let resumedValues = H2TVPNPreferences.WiFiGateway.changingReception(pauseValues, scope: key, enabled: true)!
+        precondition(resumedValues["otherSetting"] as? String == "untouched")
+        precondition(H2TVPNPreferences.WiFiGateway(resumedValues) == H2TVPNPreferences.WiFiGateway(mixedGateway))
         var withoutExternal = sites
         withoutExternal["acceptLAN"] = true
         withoutExternal["sharePublic"] = true

@@ -123,7 +123,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             pausedAt: preferences.dictionary(forKey: "wifiGatewaySettings")?["exitPausedAt"] as? Date,
             independent: preferences.dictionary(forKey: "wifiGatewaySettings")?["independentExit"] as? Bool == true,
             warning: preferences.bool(forKey: "networkWarning"),
-            routeCount: appliedIncoming.filter(H2TWiFiRoutes.isPublicSite).count)
+            routeCount: appliedIncoming.filter(H2TWiFiRoutes.isPublicSite).count,
+            externalRoutes: appliedGatewayRevision == gatewayRevision && !preferences.bool(forKey: "fullTunnel")
+                ? lastGateway?.externalRoutes : nil)
         ZHSWidgetStore.publish(state)
     }
     private var pendingRegistrationURL = ""
@@ -182,6 +184,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                           incoming: self.incomingNeedsRefresh ||
                                               self.profileNeedsReconcile || self.appliedGatewayRevision != self.gatewayRevision
                                               ? nil : self.appliedIncoming,
+                                          routeScope: self.lastGateway?.routeScope,
+                                          externalRoutes: self.lastGateway?.externalRoutes,
                                           traffic: self.packetPump?.trafficSnapshot())
                 completionHandler?(try? JSONEncoder().encode(report))
             }
@@ -520,6 +524,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var localSubnet = ""
         var exit = false
         var receive = H2TReceivePolicy()
+        var routeScope: String?
+        var externalRoutes: Bool?
         var publicRoutes = ""
         var siteLists: [String: [String]] = [:]
         var link = ""
@@ -550,7 +556,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let receive = settings.receivePolicy(scope: scope)
         let published = settings.sharePublic == true ? settings.publicRoutes ?? "" : ""
-        guard settings.enabled || independent || receive.enabled || !published.isEmpty else { return GatewayRequest() }
+        let external = settings.siteReception(scope: scope)
+        let routeScope = external != nil ? scope : nil
+        guard settings.enabled || independent || receive.enabled || !published.isEmpty else {
+            return GatewayRequest(routeScope: routeScope, externalRoutes: external)
+        }
         guard network != nil, let connected = connectedNetworks() else {
             return GatewayRequest(phase: .waiting, idleStatus: "Ожидаю подключения к сети")
         }
@@ -562,6 +572,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let exclusions = prefixes.joined(separator: ",")
         var request = GatewayRequest(localSubnet: exclusions, exit: independent, receive: receive,
+                                     routeScope: routeScope, externalRoutes: external,
                                      publicRoutes: published, siteLists: receive.readers.isEmpty ? [:] : settings.siteLists ?? [:], link: published.isEmpty ? "" : routeInterface)
         guard settings.enabled else { return request }
         guard let selected else {
@@ -1523,7 +1534,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.generation += 1
             self.suspendWiFiGateway()
             ZHSWidgetStore.recordStop(.init(date: Date(), reason: reason.rawValue,
-                                             warning: self.preferences.bool(forKey: "networkWarning")))
+                                             warning: self.preferences.bool(forKey: "networkWarning"),
+                                             exitUnavailable: self.preferences.bool(forKey: "recoveryExitUnavailable"),
+                                             incidents: self.preferences.integer(forKey: "incidentCount"),
+                                             lastSuccess: self.preferences.object(forKey: "recoveryLastSuccess") as? Date))
             self.preferences.set("VPN отключён", forKey: "wifiGatewayStatus")
             self.recordTunnelEvent("iOS остановила VPN · \(String(describing: reason)) · код \(reason.rawValue)")
             self.publish("stopped")

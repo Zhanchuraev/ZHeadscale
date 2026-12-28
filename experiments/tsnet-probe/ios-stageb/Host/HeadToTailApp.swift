@@ -403,7 +403,8 @@ final class H2TVPNController: ObservableObject {
                                 ZHSWidgetStore.lastStop(), observed: observed,
                                 startup: signals.starting || self.startupFailure != nil,
                                 warning: signals.warning, extensionMissing: signals.unavailable,
-                                invalid: self.systemStatus == .invalid, errorCode: error.map { ($0 as NSError).code })
+                                invalid: self.systemStatus == .invalid, errorCode: error.map { ($0 as NSError).code },
+                                connectionError: error.map { ($0 as NSError).domain == NEVPNConnectionErrorDomain } ?? false)
                             self.details = self.startupFailure ?? "VPN отключён."
                         }
                     }
@@ -848,7 +849,8 @@ final class H2TVPNController: ObservableObject {
     }
 
     func refreshPublicIP(force: Bool = false) {
-        guard !publicIPBusy, force || Date().timeIntervalSince(publicIPRequestedAt) >= 30 else { return }
+        let interval: TimeInterval = ProcessInfo.processInfo.isLowPowerModeEnabled ? 120 : 30
+        guard !publicIPBusy, force || Date().timeIntervalSince(publicIPRequestedAt) >= interval else { return }
         publicIPRequestedAt = Date()
         publicIPBusy = true
         let requestedRoute = exitNodeID
@@ -1240,6 +1242,7 @@ final class H2TVPNController: ObservableObject {
                         var entry = ["owner": [checked.ownerID], "readers": checked.readers.sorted()]
                         if checked.acceptExternal {
                             entry["peers"] = checked.sourceIDs.sorted()
+                            if checked.externalPaused { entry["paused"] = ["1"] }
                             for (id, keys) in checked.selectedLists { entry["lists." + id] = keys }
                             for (id, reserve) in checked.standby { entry["standby." + id] = [reserve] }
                         }
@@ -1659,6 +1662,17 @@ extension H2TVPNController {
         let oldGateway = wifiGatewaySettings
         let error: String
         switch command {
+        case .routesPause, .routesResume:
+            guard let oldGateway, let scope = report.routeScope, !report.profileNetwork.isEmpty,
+                  report.gatewayPhase != .invalid, report.gatewayPhase != .failed,
+                  report.installedExternal != nil, !report.recoveryEpoch.isEmpty,
+                  let document = profileDocument, report.appliedRevision == document.revision.uuidString,
+                  routeSettingsServer == server, scope == document.routeSourceKey(server: server, network: currentNetwork),
+                  let cached = ZHSWidgetStore.read(), cached.valid(at: Date()), cached.externalRoutes == current.externalRoutes,
+                  let next = H2TVPNPreferences.WiFiGateway.changingReception(oldGateway, scope: scope,
+                                                                             enabled: command == .routesResume)
+            else { throw Self.controlStale }
+            error = saveGateway(next, fromControl: true)
         case .start, .resume: error = setSharingExit(true, fromControl: true)
         case .pause: error = pauseSharingExit(fromControl: true)
         case .stop: error = setSharingExit(false, fromControl: true)
@@ -1684,6 +1698,11 @@ extension H2TVPNController {
         while ContinuousClock.now < limit {
             let after = try await controlReport(profile, server: server)
             guard after.ip == report.ip, after.recoveryEpoch == report.recoveryEpoch else { throw Self.controlStale }
+            if command.changesRoutes {
+                guard after.profileNetwork == report.profileNetwork, after.appliedRevision == report.appliedRevision,
+                      !after.fullTunnel, after.exitID.isEmpty else { throw Self.controlStale }
+                if let scope = after.routeScope, scope != report.routeScope { throw Self.controlStale }
+            }
             if command.confirmed(controlSnapshot(after), pauseDate: pauseDate, settled: after.gatewaySettled == true) {
                 await showControlResult(controlSnapshot(after), startActivity: command == .start || command == .resume)
                 return
@@ -1717,7 +1736,9 @@ extension H2TVPNController {
         return .make(connected: true, phase: report.gatewayPhase?.rawValue ?? "waiting",
                      exitID: report.exitID, subnets: report.advertisedSubnet ?? "", since: since,
                      pausedAt: report.exitPausedAt, independent: wifiGatewaySettings?["independentExit"] as? Bool == true,
-                     warning: report.networkWarning == true, routeCount: report.installedExternal?.count ?? 0)
+                     warning: report.networkWarning == true, routeCount: report.installedExternal?.count ?? 0,
+                     externalRoutes: !report.fullTunnel && report.gatewaySettled == true &&
+                        report.installedExternal != nil ? report.externalRoutes : nil)
     }
 
     private func showControlResult(_ snapshot: ZHSWidgetSnapshot, startActivity: Bool) async {
@@ -2530,7 +2551,10 @@ struct ZHeadscaleApp: App {
                 guard scenePhase == .active else { return }
                 var ticks = 0
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(vpn.active || vpn.busy ? 1 : 5)) }
+                    let saving = ProcessInfo.processInfo.isLowPowerModeEnabled
+                    let stable = vpn.tunnelReady && !vpn.networkWarning && !vpn.busy && !vpn.savingAutoConnect
+                    let interval = vpn.active || vpn.busy ? (stable && saving ? 3 : 1) : (saving ? 15 : 5)
+                    do { try await Task.sleep(for: .seconds(interval)) }
                     catch { return }
                     guard !Task.isCancelled else { return }
                     admin.refresh()

@@ -24,6 +24,22 @@ enum WidgetTests {
             .make(connected: up, phase: phase, exitID: id, subnets: "10.0.0.0/24, 192.168.0.0/24",
                   since: date, pausedAt: paused ? date : nil, independent: true, now: date)
         }
+        let receiving = ZHSWidgetSnapshot.make(connected: true, phase: "disabled", exitID: "", subnets: "",
+                                               since: date, now: date, routeCount: 4, externalRoutes: true)
+        let suspendedRoutes = ZHSWidgetSnapshot.make(connected: true, phase: "disabled", exitID: "", subnets: "",
+                                                    since: date, now: date, externalRoutes: false)
+        let disable = ZHSControlCommand.routesPause
+        let enable = ZHSControlCommand.routesResume
+        precondition(disable.decision(receiving, requested: false, remote: false) == .apply)
+        precondition(disable.decision(suspendedRoutes, requested: false, remote: false) == .satisfied)
+        precondition(enable.decision(receiving, requested: false, remote: false) == .satisfied)
+        precondition(enable.decision(suspendedRoutes, requested: false, remote: true) == .unavailable)
+        precondition(enable.decision(.offline, requested: false, remote: false) == .unavailable)
+        precondition(disable.decision(state(true, "disabled"), requested: false, remote: false) == .unavailable)
+        precondition(!disable.confirmed(suspendedRoutes, pauseDate: nil, settled: false))
+        precondition(disable.confirmed(suspendedRoutes, pauseDate: nil, settled: true))
+        precondition(enable.confirmed(receiving, pauseDate: nil, settled: true))
+        precondition(receiving.requiresReload(after: suspendedRoutes))
         let sharing = state(true, "exit")
         precondition(sharing.servingExit && sharing.subnetCount == 2 && sharing.canPause && sharing.hasExitActivity)
         let routes = ZHSWidgetSnapshot.make(connected: true, phase: "exit", exitID: "", subnets: "",

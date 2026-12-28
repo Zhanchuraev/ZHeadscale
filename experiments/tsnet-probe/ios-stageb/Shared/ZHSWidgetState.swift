@@ -14,6 +14,8 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
     let canStart: Bool?
     var warning: Bool? = nil
     var routeCount: Int? = nil
+    // Nil when this profile has no explicit sources or is changing.
+    var externalRoutes: Bool? = nil
     var transport: String { connected ? "WireGuard" : "" }
     var hasExitActivity: Bool { servingExit || pausedAt != nil }
     static var offline: Self { .make(connected: false, phase: "disabled", exitID: "", subnets: "", since: nil) }
@@ -91,6 +93,7 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
         guard connected else { return "" }
         if warning == true { return "Проверьте соединение" }
         if usingExit { return "Через Exit Node" }
+        if externalRoutes == false { return "Маршруты на паузе" }
         if let routeCount, routeCount > 0 {
             return Self.networkDetail("Маршрутов \(routeCount)", subnetCount: subnetCount)
         }
@@ -99,7 +102,7 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
 
     static func make(connected: Bool, phase: String, exitID: String, subnets: String,
                      since: Date?, pausedAt: Date? = nil, independent: Bool = false, now: Date = Date(),
-                     warning: Bool = false, routeCount: Int = 0) -> Self {
+                     warning: Bool = false, routeCount: Int = 0, externalRoutes: Bool? = nil) -> Self {
         let serving = connected && phase == "exit" && exitID.isEmpty
         let advertising = connected && (phase == "advertising" || serving)
         let count = advertising ? subnets.split(separator: ",").filter {
@@ -112,13 +115,14 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
                     canStart: connected && exitID.isEmpty && pausedAt == nil &&
                         (phase == "disabled" || phase == "advertising"),
                     warning: connected && warning ? true : nil,
-                    routeCount: connected && routeCount > 0 ? routeCount : nil)
+                    routeCount: connected && routeCount > 0 ? routeCount : nil,
+                    externalRoutes: connected && exitID.isEmpty ? externalRoutes : nil)
     }
 
     func samePresentation(as other: Self) -> Bool {
         warning == other.warning && routeCount == other.routeCount &&
         connected == other.connected && servingExit == other.servingExit &&
-        usingExit == other.usingExit && since == other.since &&
+        usingExit == other.usingExit && since == other.since && externalRoutes == other.externalRoutes &&
         pausedAt == other.pausedAt && canPause == other.canPause &&
         canStart == other.canStart && subnetCount == other.subnetCount
     }
@@ -128,6 +132,20 @@ struct ZTunnelStop: Codable {
     let date: Date
     let reason: Int
     let warning: Bool
+    var exitUnavailable: Bool? = nil
+    var incidents: Int? = nil
+    var lastSuccess: Date? = nil
+
+    var context: String {
+        var lines: [String] = []
+        if let incidents, incidents > 0 { lines.append("Сбоев за сеанс · \(incidents)") }
+        if let lastSuccess {
+            let age = date.timeIntervalSince(lastSuccess)
+            if (0..<86400).contains(age) { lines.append("Последний успешный тест за \(Int(age)) с до отключения") }
+        }
+        if exitUnavailable == true { lines.append("Узел выхода был недоступен") }
+        return lines.joined(separator: "\n")
+    }
 
     func recent(at time: Date, window: TimeInterval) -> Bool {
         let age = time.timeIntervalSince(date)
@@ -204,7 +222,7 @@ enum ZHSWidgetStore {
             .appendingPathComponent("vpn-status-v1.json", isDirectory: false)
     }()
 
-    // Only the last stop code, timestamp and warning flag cross processes.
+    // Only the last stop code, time and aggregate health indicators cross processes.
     private static var stopURL: URL? {
         container?.deletingLastPathComponent().appendingPathComponent("vpn-stop-v1.json")
     }

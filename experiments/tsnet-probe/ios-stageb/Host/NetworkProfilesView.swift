@@ -10,6 +10,7 @@ struct H2TSelectedRoutes: Equatable {
     var legacyAll: Bool
     var acceptLAN: Bool
     var acceptExternal: Bool
+    var externalPaused: Bool
     var sourceIDs: Set<String>
     var selectedLists: [String: [String]]
     var standby: [String: String]
@@ -21,7 +22,9 @@ struct H2TSelectedRoutes: Equatable {
     init(_ values: [String: Any]? = nil, scope: String? = nil, ownerID: String = "", catalog: [H2TSiteList]? = nil) {
         self.scope = scope
         self.ownerID = ownerID
-        let policy = H2TVPNPreferences.WiFiGateway(values ?? [:]).receivePolicy(scope: scope)
+        let gateway = H2TVPNPreferences.WiFiGateway(values ?? [:])
+        let policy = gateway.receivePolicy(scope: scope, includePaused: true)
+        externalPaused = ownerID == policy.ownerID && gateway.siteReception(scope: scope) == false
         legacyAll = policy.legacyAll
         acceptLAN = policy.lan || policy.legacyAll
         acceptExternal = policy.usesExternal && ownerID == policy.ownerID
@@ -35,6 +38,7 @@ struct H2TSelectedRoutes: Equatable {
 
     var receives: Bool { legacyAll || acceptLAN || acceptExternal }
     var summary: String {
+        if acceptExternal && externalPaused { return "Внешние на паузе" }
         switch (receives, sharePublic) {
         case (true, true): return "Приём и раздача"
         case (true, false): return "Приём"
@@ -202,7 +206,7 @@ struct H2TSelectedRoutesView: View {
                     ZProviderNotice(vpn: vpn)
                 } else {
                     receive
-                    if (saved.legacyAll || saved.acceptExternal), vpn.running, vpn.exitNodeID.isEmpty {
+                    if (saved.legacyAll || (saved.acceptExternal && !saved.externalPaused)), vpn.running, vpn.exitNodeID.isEmpty {
                         Section {
                             NavigationLink {
                                 H2TInstalledRoutesView(vpn: vpn)
@@ -316,6 +320,7 @@ struct H2TSelectedRoutesView: View {
         if draft.legacyAll { return "Сохраняется прежний приём всех маршрутов." }
         let lan = draft.acceptLAN ? "Приём LAN включён." : "Приём LAN выключен."
         guard draft.acceptExternal else { return lan + " Внешние маршруты не принимаются." }
+        if draft.externalPaused { return lan + " Внешние маршруты на паузе. Выбор источников сохранится." }
         let names = sources.filter { draft.sourceIDs.contains($0.id) }.map(\.title)
         return lan + " Источники внешних маршрутов: " + names.joined(separator: ", ") + "."
     }
@@ -349,7 +354,7 @@ struct H2TSelectedRoutesView: View {
         for id in sourcesToDisplay {
             guard !Task.isCancelled, scene == .active, !locked, vpn.running, vpn.exitNodeID.isEmpty,
                   vpn.routeSettingsServer == server, vpn.connectedIP == owner,
-                  vpn.selectedRoutes == saved, saved.acceptExternal else { return }
+                  vpn.selectedRoutes == saved, saved.acceptExternal, !saved.externalPaused else { return }
             if !authorized.contains(id) && !(manual && (remoteLists[id] != nil || listErrors[id] != nil)) { continue }
             guard sources.contains(where: { $0.id == id && $0.online }) else {
                 remoteLists.removeValue(forKey: id)
@@ -561,6 +566,11 @@ struct H2TSelectedRoutesView: View {
                 Toggle("Принимать внешние маршруты", isOn: $draft.acceptExternal)
                     .disabled(draft.scope == nil || draft.ownerID.isEmpty)
                 if draft.acceptExternal {
+                    Toggle("Пауза внешних маршрутов", isOn: $draft.externalPaused)
+                    if draft.externalPaused {
+                        Text("Выбор источников сохранён. До возобновления запросы к этим сайтам могут идти напрямую.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     NavigationLink {
                         Form {
                             Section {

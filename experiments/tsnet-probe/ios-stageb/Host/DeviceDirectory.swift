@@ -143,6 +143,23 @@ struct ZRouterEndpoint: Equatable, Identifiable {
     enum Page: String, CaseIterable {
         case monitor = "#overview", files = "?tab=usb#files", lists = "#publish"
         case health = "#diagnostics", routers = "#fleet"
+        case topology = "#topology", priorities = "#path-choice", paths = "#routing"
+        case monitoring = "#monitor", automation = "#automation"
+
+        var detail: String {
+            switch self {
+            case .monitor: return "Состояние и нагрузка роутера"
+            case .files: return "USB, очередь передачи и общий доступ"
+            case .lists: return "Трафик списков, резервные источники по приоритету и фактические пути"
+            case .health: return "Сопоставление задержек и нагрузки"
+            case .routers: return "Карта роутеров и групповые политики"
+            case .topology: return "Связи устройств в сети"
+            case .priorities: return "Выбор приоритетной сети"
+            case .paths: return "Проверка правил и путей трафика"
+            case .monitoring: return "История состояния и устройства"
+            case .automation: return "Проверки и задания панели"
+            }
+        }
         var title: String {
             switch self {
             case .monitor: return "Системный монитор"
@@ -150,6 +167,11 @@ struct ZRouterEndpoint: Equatable, Identifiable {
             case .lists: return "Публикация маршрутов"
             case .health: return "Диагностика роутера"
             case .routers: return "Мои роутеры"
+            case .topology: return "Карта сети"
+            case .priorities: return "Приоритет сетей"
+            case .paths: return "Карта маршрутов"
+            case .monitoring: return "Состояние сети"
+            case .automation: return "Автоматизация"
             }
         }
         var icon: String {
@@ -159,6 +181,11 @@ struct ZRouterEndpoint: Equatable, Identifiable {
             case .lists: return "arrow.up.arrow.down"
             case .health: return "waveform.path.ecg"
             case .routers: return "wifi.router"
+            case .topology: return "network"
+            case .priorities: return "list.number"
+            case .paths: return "arrow.triangle.branch"
+            case .monitoring: return "chart.xyaxis.line"
+            case .automation: return "clock.arrow.circlepath"
             }
         }
     }

@@ -117,10 +117,12 @@ struct ZNativePanel: View {
             .navigationTitle("\(manager.api.endpoint.ip):\(manager.api.endpoint.port)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
-            .task(id: manager.signedIn && scene == .active) {
-                guard manager.signedIn, scene == .active else { return }
+            .task(id: manager.signedIn && manager.widget && scene == .active) {
+                guard manager.signedIn, manager.widget, scene == .active else { return }
                 while !Task.isCancelled {
-                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                    let interval: UInt64 = ProcessInfo.processInfo.isLowPowerModeEnabled ? 180 : 60
+                    do { try await Task.sleep(nanoseconds: interval * 1_000_000_000) } catch { return }
+                    guard !Task.isCancelled, scene == .active else { return }
                     if manager.widget && !manager.busy && manager.errorText.isEmpty {
                         manager.run { try await manager.refresh() }
                     }
@@ -196,7 +198,7 @@ struct ZNativePanel: View {
                     .disabled(ZHSWidgetStore.routersURL == nil)
                 if !manager.widget { Button("Очистить виджет") { manager.setWidget(false) } }
             } footer: {
-                Text("Сводка с именами обновляется раз в минуту при открытом списке. Через 15 минут она устаревает. Для виджета нужна общая группа App Groups.")
+                Text("При открытом списке сводка обновляется раз в минуту, в режиме энергосбережения раз в три минуты. Через 15 минут она устаревает. Для виджета нужна общая группа App Groups.")
             }
         }
         Button("Обновить") { manager.run { try await manager.refresh() } }

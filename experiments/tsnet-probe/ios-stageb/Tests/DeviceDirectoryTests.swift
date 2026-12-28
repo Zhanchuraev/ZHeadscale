@@ -13,6 +13,13 @@ enum DeviceDirectoryTests {
         let me = "100.64.0.1"
         let entry = ZRouterEndpoint(device: router, port: "8092", server: "example", owner: me, page: .files)!
         precondition(entry.url.absoluteString == "http://100.64.0.2:8092/?tab=usb#files")
+        for page in ZRouterEndpoint.Page.allCases {
+            let item = ZRouterEndpoint(device: router, port: "8092", server: "example", owner: me, page: page)!
+            precondition(entry.permits(item.url) && item.url.path == "/" && !page.detail.isEmpty)
+            precondition(item.url.query == (page == .files ? "tab=usb" : nil))
+            precondition(["overview","publish","fleet","diagnostics","files","monitor","path-choice",
+                          "automation","routing","topology"].contains(item.url.fragment ?? ""))
+        }
         precondition(entry.matches([router], server:"example", owner:me))
         precondition(!entry.matches([router,router], server:"example", owner:me))
         precondition(!entry.matches([router], server:"other", owner:me))

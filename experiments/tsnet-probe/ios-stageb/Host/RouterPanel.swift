@@ -136,10 +136,17 @@ struct ZRouterDetail: View {
             Section {
                 ForEach(ZRouterEndpoint.Page.allCases, id: \.rawValue) { page in
                     Button { selected = endpoint(page) } label: {
-                        Label(page.title, systemImage: page.icon)
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(page.title)
+                                Text(page.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: page.icon) }
                     }
                 }
-            } header: { Text("Веб-интерфейс") }
+            } header: { Text("Веб-интерфейс") } footer: {
+                Text("Расширенные сведения о трафике, резервах и группах доступны в TailscaleKeen 8.0.0. Для веб-интерфейса нужен отдельный вход на выбранном роутере.")
+            }
             .disabled(endpoint(.monitor) == nil)
             if endpoint(.monitor) == nil {
                 Text("Проверьте порт и доступность роутера в этой сети. После смены VPN выберите устройство заново.")

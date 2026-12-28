@@ -271,6 +271,9 @@ struct ZNetworkView: View {
                     Section("Последнее отключение VPN") {
                         Label(failure.title, systemImage: "stethoscope")
                         Text(failure.advice).font(.footnote)
+                        if !failure.context.isEmpty {
+                            Text(verbatim: failure.context).font(.caption).foregroundStyle(.secondary)
+                        }
                         HStack {
                             Text(failure.date, style: .time)
                             Spacer()

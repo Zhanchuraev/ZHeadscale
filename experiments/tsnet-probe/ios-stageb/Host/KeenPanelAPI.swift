@@ -169,6 +169,9 @@ enum ZKeen {
         let modified: Int64?
         let partial: Bool?
         let id: String?
+        func named(_ path: String) -> Entry {
+            Entry(name: path, stamp: stamp, dir: dir, size: size, modified: modified, partial: partial, id: id)
+        }
     }
     struct Trash: Decodable {
         let entries: [Entry]

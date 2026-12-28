@@ -3,7 +3,9 @@ import Foundation
 /// Explicit actions make two taps idempotent. A rendered widget never decides
 /// which way to toggle: the host checks the live tunnel again before writing.
 enum ZHSControlCommand: String, CaseIterable {
-    case start, pause, resume, stop, connect, disconnect, refresh
+    case start, pause, resume, stop, connect, disconnect, refresh, routesPause, routesResume
+
+    var changesRoutes: Bool { self == .routesPause || self == .routesResume }
 
     enum Decision: Equatable { case apply, satisfied, unavailable }
 
@@ -12,6 +14,10 @@ enum ZHSControlCommand: String, CaseIterable {
         case .connect: return current.connected ? .satisfied : .apply
         case .disconnect: return current.connected ? .apply : .satisfied
         case .refresh: return .satisfied
+        case .routesPause, .routesResume:
+            guard current.connected, !current.usingExit, !remote,
+                  let active = current.externalRoutes else { return .unavailable }
+            return active == (self == .routesResume) ? .satisfied : .apply
         case .start, .resume, .pause, .stop: break
         }
         guard current.connected else { return .unavailable }
@@ -58,6 +64,8 @@ enum ZHSControlCommand: String, CaseIterable {
         case .pause:
             guard !state.servingExit, let paused = state.pausedAt, let pauseDate else { return false }
             return abs(paused.timeIntervalSince(pauseDate)) < 0.01
+        case .routesPause: return !state.usingExit && state.externalRoutes == false && (state.routeCount ?? 0) == 0
+        case .routesResume: return !state.usingExit && state.externalRoutes == true
         case .stop: return !state.hasExitActivity
         default: return false
         }
@@ -159,6 +167,26 @@ public struct ZHSRefreshIntent: LiveActivityIntent {
     }
 }
 
+public struct ZHSRoutesPauseIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Приостановить приём внешних маршрутов"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try await executeControl(.routesPause)
+        return .result()
+    }
+}
+
+public struct ZHSRoutesResumeIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Возобновить приём внешних маршрутов"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try await executeControl(.routesResume)
+        return .result()
+    }
+}
+
 public struct ZHSRouterFilterIntent: LiveActivityIntent {
     public init() {}
     public static let title: LocalizedStringResource = "Все роутеры или только с предупреждениями"
@@ -186,7 +214,7 @@ enum ZHSControlCatalog {
     private static let actions: [any LiveActivityIntent] = [
         ZHSStartIntent(), ZHSPauseIntent(), ZHSResumeIntent(), ZHSStopIntent(),
         ZHSConnectIntent(), ZHSDisconnectIntent(), ZHSRefreshIntent(),
-        ZHSRouterFilterIntent(), ZHSRouterNextIntent()
+        ZHSRouterFilterIntent(), ZHSRouterNextIntent(), ZHSRoutesPauseIntent(), ZHSRoutesResumeIntent()
     ]
     static var expectedCount: Int { actions.count }
 
@@ -232,6 +260,8 @@ struct ZHSControlButton<Content: View>: View {
         case .stop: Button(intent: ZHSStopIntent(), label: content)
         case .connect: Button(intent: ZHSConnectIntent(), label: content)
         case .disconnect: Button(intent: ZHSDisconnectIntent(), label: content)
+        case .routesPause: Button(intent: ZHSRoutesPauseIntent(), label: content)
+        case .routesResume: Button(intent: ZHSRoutesResumeIntent(), label: content)
         case .refresh: Button(intent: ZHSRefreshIntent(), label: content)
         }
     }

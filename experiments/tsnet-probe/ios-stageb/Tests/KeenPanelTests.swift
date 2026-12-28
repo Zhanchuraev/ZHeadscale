@@ -139,6 +139,24 @@ enum KeenPanelTests {
         let bytes = try Data(contentsOf: dest.appendingPathComponent("test.txt"))
         let scanned = try ZFolderSync.scan(dest)
         precondition(bytes == Data([1,2,3,4]) && scanned.first?.transferable == true)
+        let child = "receipts/2026/test.txt"
+        try ZFolderSync.install(file, entry: usb(child), in: dest)
+        let shallow = try ZFolderSync.scan(dest)
+        let nested = try ZFolderSync.scan(dest, nested: true)
+        precondition(!shallow.contains { $0.name == child } && nested.contains { $0.name == child })
+        let missing = try ZFolderSync.Plan.compare(nested, [])
+        precondition(missing.send.map(\.name).contains(child))
+        let collision = try ZFolderSync.Plan.compare(nested, [usb("receipts")])
+        precondition(!collision.send.map(\.name).contains(child) && collision.conflicts == ["receipts"])
+        let folder = ZKeen.Entry(name: "docs", stamp: stamp, dir: true, size: 0, modified: nil, partial: nil, id: nil)
+        let remoteTree = try ZFolderSync.Plan.compare([], [folder, usb("docs/a.txt"), usb("missing/b.txt")])
+        precondition(remoteTree.receive.map(\.name) == ["docs/a.txt"])
+        for bad in ["../bad.txt", "/etc/passwd", "a//b", "docs/.hidden/a", "a/b/c/d/e/f/g/h/i/j"] {
+            precondition((try? ZFolderSync.target(dest, relative: bad, create: true)) == nil)
+        }
+        let link = dest.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        precondition((try? ZFolderSync.target(dest, relative: "link/secret.txt", create: true)) == nil)
     }
 
     static func checkDiagnosis() {
@@ -148,6 +166,16 @@ enum KeenPanelTests {
             return ZDisconnectDiagnosis.diagnose(item, observed: false, startup: false, warning: false,
                                                  extensionMissing: false, invalid: false, errorCode: nil, now: now)
         }
+        let code = NEVPNConnectionError.serverAddressResolutionFailed.rawValue
+        let dns = ZDisconnectDiagnosis.diagnose(nil, observed: true, startup: false, warning: false,
+                                                  extensionMissing: false, invalid: false, errorCode: code,
+                                                  connectionError: true, now: now)
+        let unrelated = ZDisconnectDiagnosis.diagnose(nil, observed: true, startup: false, warning: false,
+                                                        extensionMissing: false, invalid: false, errorCode: code, now: now)
+        precondition(dns?.title.hasPrefix("DNS") == true && dns?.title != unrelated?.title)
+        let recent = ZTunnelStop(date: now, reason: 0, warning: true, exitUnavailable: true, incidents: 2,
+                                 lastSuccess: now.addingTimeInterval(-43))
+        precondition(recent.context.contains("43") && recent.context.contains("2"))
         precondition(diagnosis(.userInitiated) == nil)
         precondition(diagnosis(.noNetworkAvailable)?.title == "Нет подключения к сети")
         precondition(diagnosis(.providerFailed)?.title == "Сбой расширения VPN")
