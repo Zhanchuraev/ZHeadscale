@@ -106,6 +106,9 @@ final class H2TVPNController: ObservableObject {
     @Published var publicIPCheckedAt: Date?
     @Published var recoveryStatus = ""
     @Published var recoveryLastCheck = ""
+    @Published private(set) var diagnosis: ZDisconnectDiagnosis?
+    private var diagnosisID = UUID()
+    private var beforeStop = (warning: false, unavailable: false, starting: false)
     @Published private(set) var incidentCount = 0
     @Published private(set) var networkWarning = false
     @Published private(set) var lastIncidentSeconds: Int?
@@ -321,6 +324,12 @@ final class H2TVPNController: ObservableObject {
         let previous = systemStatus
         systemStatus = connection.status
         if previous != systemStatus {
+            diagnosisID = UUID()
+            diagnosis = nil
+            if previous != .disconnecting {
+                beforeStop = (networkWarning || recoveryExitUnavailable || recoveryStatus == "Ожидаю сеть",
+                              providerUnavailable, previous == .connecting)
+            }
             runtimeRequest = nil
             if ![.connected, .reasserting].contains(systemStatus) {
                 runtimeFailures = 0
@@ -383,11 +392,19 @@ final class H2TVPNController: ObservableObject {
             if previous != systemStatus && !connectionPaused && !busy {
                 if #available(iOS 16, *) {
                     let identity = ObjectIdentifier(connection)
+                    let ticket = diagnosisID
+                    let observed = [.connected, .connecting, .reasserting, .disconnecting].contains(previous)
+                    let signals = beforeStop
                     connection.fetchLastDisconnectError { [weak self] error in
                         Task { @MainActor in
                             guard let self, let current = self.manager?.connection, ObjectIdentifier(current) == identity, !self.active,
-                                  !self.busy, !self.connectionPaused else { return }
-                            self.details = error?.localizedDescription ?? self.startupFailure ?? "VPN отключён."
+                                  self.diagnosisID == ticket, !self.busy, !self.connectionPaused else { return }
+                            self.diagnosis = ZDisconnectDiagnosis.diagnose(
+                                ZHSWidgetStore.lastStop(), observed: observed,
+                                startup: signals.starting || self.startupFailure != nil,
+                                warning: signals.warning, extensionMissing: signals.unavailable,
+                                invalid: self.systemStatus == .invalid, errorCode: error.map { ($0 as NSError).code })
+                            self.details = self.startupFailure ?? "VPN отключён."
                         }
                     }
                 }
@@ -421,6 +438,8 @@ final class H2TVPNController: ObservableObject {
             return
         }
         busy = true
+        diagnosisID = UUID()
+        diagnosis = nil
         registrationURL = nil
         closeStartupReceiver()
         startupFailure = nil

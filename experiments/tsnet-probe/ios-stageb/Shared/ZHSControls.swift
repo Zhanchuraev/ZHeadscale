@@ -159,14 +159,36 @@ public struct ZHSRefreshIntent: LiveActivityIntent {
     }
 }
 
+public struct ZHSRouterFilterIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Все роутеры или только с предупреждениями"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try ZHSWidgetStore.navigateRouters(filter: true)
+        return .result()
+    }
+}
+
+public struct ZHSRouterNextIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Следующая страница роутеров"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try ZHSWidgetStore.navigateRouters(filter: false)
+        return .result()
+    }
+}
+
 #if !ZHS_WIDGET
 // Keeping the actual intent conformances in the host is essential. The app
 // never creates the buttons itself, so a release build can otherwise drop them.
 enum ZHSControlCatalog {
     private static let actions: [any LiveActivityIntent] = [
         ZHSStartIntent(), ZHSPauseIntent(), ZHSResumeIntent(), ZHSStopIntent(),
-        ZHSConnectIntent(), ZHSDisconnectIntent(), ZHSRefreshIntent()
+        ZHSConnectIntent(), ZHSDisconnectIntent(), ZHSRefreshIntent(),
+        ZHSRouterFilterIntent(), ZHSRouterNextIntent()
     ]
+    static var expectedCount: Int { actions.count }
 
     static func packagedCount() -> Int {
         let root = Bundle.main

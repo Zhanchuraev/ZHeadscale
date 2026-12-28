@@ -48,7 +48,7 @@ def verify(path):
             sub = base + folder
             info = plistlib.loads(ipa.read(sub + "Info.plist"))
             require(info["CFBundleIdentifier"] == app_id + suffix, sub)
-            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.25.0", "39"), sub)
+            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.26.0", "40"), sub)
             require(info.get("UIDeviceFamily") == [1, 2], "iPhone/iPad family mismatch")
             require(info["MinimumOSVersion"] == "27.2.1", "Unexpected minimum OS")
             require("ZHeadscalePersonalServer" not in info, "Personal server preset")
@@ -63,6 +63,12 @@ def verify(path):
             require(PurePosixPath(name).name == name, sub)
             data = ipa.read(sub + name)
             check_macho(data, name)
+            if suffix != ".PacketTunnel":
+                metadata = ipa.read(sub + "Metadata.appintents/extract.actionsdata")
+                for command in ("Connect", "Disconnect", "Start", "Pause", "Resume", "Stop",
+                                "Refresh", "RouterNext", "RouterFilter"):
+                    intent = f"ZHS{command}Intent"
+                    require(intent.encode("ascii") in metadata, f"{name}: missing {intent}")
             if suffix == ".PacketTunnel":
                 require(b"\xff Go buildinf:" in data and b"tailscale.com\tv1.106.6" in data, "Tailscale engine mismatch")
             print("Verified", name, info["CFBundleShortVersionString"], info["CFBundleVersion"])

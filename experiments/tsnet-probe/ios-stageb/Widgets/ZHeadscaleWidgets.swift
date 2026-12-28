@@ -587,7 +587,7 @@ struct ZHeadscaleWidgets: WidgetBundle {
 private struct RoutersEntry: TimelineEntry {
     let date: Date
     let snapshot: ZRoutersSnapshot?
-    var page = 0
+    var selection = ZRoutersSnapshot.Selection()
 }
 
 private struct RoutersProvider: TimelineProvider {
@@ -603,12 +603,8 @@ private struct RoutersProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<RoutersEntry>) -> Void) {
         let now = Date()
         let value = ZHSWidgetStore.readRouters()
-        var entries = [RoutersEntry(date: now, snapshot: value)]
+        var entries = [RoutersEntry(date: now, snapshot: value, selection: ZHSWidgetStore.routerSelection())]
         if let value {
-            for page in 1...2 {
-                let step = now.addingTimeInterval(Double(page) * 300)
-                if step < value.expires { entries.append(.init(date: step, snapshot: value, page: page)) }
-            }
             entries.append(.init(date: value.expires, snapshot: nil))
         }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(900))))
@@ -621,13 +617,13 @@ private struct RoutersOverview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let value = entry.snapshot {
-                let count = family == .systemLarge ? 10 : family == .systemSmall ? 3 : 4
-                let rows = value.rows
+                let count = family == .systemLarge ? 9 : family == .systemSmall ? 2 : 3
+                let rows = entry.selection.rows(in: value)
                 let pages = max(1, (rows.count + count - 1) / count)
-                let offset = entry.page % pages * count
+                let offset = entry.selection.page % pages * count
                 HStack {
-                    Label("\(rows.filter(\.online).count) из \(rows.count)", systemImage: "wifi.router")
-                        .font(.subheadline.bold()).accessibilityLabel("В сети \(rows.filter(\.online).count) из \(rows.count) роутеров")
+                    Label("\(value.rows.filter(\.online).count)/\(value.rows.count)", systemImage: "wifi.router")
+                        .font(.subheadline.bold()).accessibilityLabel("В сети \(value.rows.filter(\.online).count) из \(value.rows.count) роутеров")
                     Spacer()
                     Text(value.date, style: .time).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -643,7 +639,20 @@ private struct RoutersOverview: View {
                         if let degrees = row.temperature { Text("\(degrees)°").monospacedDigit() }
                     }.font(.caption).accessibilityElement(children: .combine)
                 }
-                if pages > 1 { Text("\(offset + 1)–\(min(rows.count, offset + count)) из \(rows.count)").font(.caption2) }
+                if rows.isEmpty { Text("Нет предупреждений").font(.caption2) }
+                HStack(spacing: 4) {
+                    Button(intent: ZHSRouterFilterIntent()) {
+                        Image(systemName: entry.selection.warningsOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    }.accessibilityLabel(entry.selection.warningsOnly ? "Все роутеры" : "Только предупреждения")
+                    if pages > 1 {
+                        Spacer(minLength: 0)
+                        Text("\(offset / count + 1)/\(pages)").font(.caption2)
+                        Button(intent: ZHSRouterNextIntent()) { Image(systemName: "chevron.right") }
+                            .accessibilityLabel("Следующая страница")
+                    } else if family != .systemSmall {
+                        Text(entry.selection.warningsOnly ? "Только предупреждения" : "Все роутеры").font(.caption2)
+                    }
+                }.buttonStyle(.bordered).controlSize(.small)
             } else {
                 Label("Роутеры", systemImage: "wifi.router.fill").font(.headline)
                 Text("Обновите сводку в разделе «Управление и USB».").font(.caption).foregroundStyle(.secondary)

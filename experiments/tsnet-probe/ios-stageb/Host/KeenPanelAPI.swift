@@ -40,6 +40,15 @@ enum ZKeen {
             value.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
     }
 
+    static func supportsLocalTrial(_ version: String) -> Bool {
+        let v = version.hasPrefix("v") ? String(version.dropFirst()) : version
+        let parts = v.components(separatedBy: ".")
+        guard parts.count == 3, parts.allSatisfy({ part in
+            !part.isEmpty && part.utf8.allSatisfy { (48...57).contains($0) } && Int(part) != nil
+        }), let major = Int(parts[0]) else { return false }
+        return major >= 7
+    }
+
     struct Session: Decodable {
         let authenticated: Bool
         let configured: Bool?
@@ -145,7 +154,7 @@ enum ZKeen {
         let message: String?
         let changes: [Change]
         func checked(_ expected: String) throws -> Plan {
-            guard ["settings", "wake", "fleet-wake", "fleet-control"].contains(expected),
+            guard ["wake", "fleet-wake", "fleet-control"].contains(expected),
                   action == expected, ZKeen.hex(id, 32), message?.isEmpty == false, changes.count <= 64,
                   action == "wake" || !changes.isEmpty else { throw ZKeenError.invalid }
             return self
@@ -233,7 +242,7 @@ enum ZKeen {
         return item
     }
     static func target(_ panel: ZRouterEndpoint, _ path: String, query: [String: String] = [:]) throws -> URL {
-        let paths = ["session","login","logout","fleet","dashboard","fleet-read","fleet-control","fleet-decision",
+        let paths = ["session","login","logout","fleet","dashboard","fleet-read","route-sync","fleet-control","fleet-decision",
                      "actions/plan","actions/apply","actions/cancel","usb-manager","share-usb-prepare","usb-download","usb-upload"]
         guard paths.contains(path) || path.hasPrefix("jobs/") && hex(String(path.dropFirst(5)), 24),
               var parts = URLComponents(url: panel.url, resolvingAgainstBaseURL: false) else { throw ZKeenError.invalid }

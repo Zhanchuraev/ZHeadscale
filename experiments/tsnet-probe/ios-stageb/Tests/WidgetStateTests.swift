@@ -5,6 +5,18 @@ enum WidgetTests {
     static func main() throws {
         let date = Date(timeIntervalSince1970: 100)
         let routers = ZRoutersSnapshot(date: date, rows: [.init(name: "Router", online: true, accessible: true, temperature: 54, alerts: 1)])
+        let fleet = ZRoutersSnapshot(date: date, rows: routers.rows + [
+            .init(name: "Online", online: true, accessible: true, temperature: nil, alerts: 0),
+            .init(name: "Offline", online: false, accessible: false, temperature: nil, alerts: 0),
+            .init(name: "Denied", online: true, accessible: false, temperature: nil, alerts: 0)
+        ])
+        var view = ZRoutersSnapshot.Selection()
+        view.advance(filter: false)
+        precondition(view.page == 1 && view.rows(in: fleet).count == 4)
+        view.advance(filter: true)
+        precondition(view.page == 0 && view.rows(in: fleet).map(\.name) == ["Router", "Offline", "Denied"])
+        view.advance(filter: true)
+        precondition(view.rows(in: fleet).count == 4 && !fleet.fresh(at: fleet.expires))
         precondition(routers.fresh(at: date) && !routers.fresh(at: date.addingTimeInterval(-1)))
         precondition(!routers.fresh(at: routers.expires) && routers.fresh(at: date.addingTimeInterval(899)))
         precondition(ZHSWidgetRoute(url: URL(string: "zheadscale://health")!) == .health)

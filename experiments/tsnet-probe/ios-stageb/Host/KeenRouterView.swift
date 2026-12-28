@@ -180,6 +180,13 @@ struct ZNativePanel: View {
                     }.disabled(!router.accessible)
                 }
                 if fleet.truncated == true { Text("Панель вернула часть роутеров.").font(.footnote) }
+                if manager.api.role == "owner" {
+                    NavigationLink {
+                        ZKeenGeoView(manager: manager, realm: fleet.realm, origin: fleet.origin)
+                    } label: {
+                        Label("GeoSite и GeoIP · " + fleet.origin.title, systemImage: "globe")
+                    }
+                }
                 NavigationLink { ZKeenUSB(manager: manager) } label: {
                     Label("USB · " + fleet.origin.title, systemImage: "externaldrive")
                 }
@@ -228,8 +235,12 @@ private struct ZKeenRouterDetail: View {
             if let router = detail, let report = router.report {
                 if let pending = control?.pending {
                     trial(pending)
-                } else if local || control != nil {
-                    settings(report)
+                } else if let control {
+                    settings(control)
+                } else if local && !ZKeen.supportsLocalTrial(router.version) {
+                    Section("Безопасное изменение сети") {
+                        Text("Для изменения DNS и маршрутов с автоматическим откатом обновите панель до 7.0.0 или новее.")
+                    }
                 }
                 clients(router, report)
             }
@@ -258,7 +269,7 @@ private struct ZKeenRouterDetail: View {
         let current: ZKeen.Router = try await manager.api.read("fleet-read", scope)
         guard current.id == initial.id, current.ip == initial.ip, current.accessible else { throw ZKeenError.changed }
         detail = current
-        if !local && current.role == "admin" {
+        if (local && ZKeen.supportsLocalTrial(current.version)) || (!local && current.role == "admin") {
             let config: ZKeen.Control = try await manager.api.read("fleet-control", scope)
             guard config.source == initial.id, !config.revision.isEmpty else { throw ZKeenError.changed }
             control = config
@@ -274,9 +285,8 @@ private struct ZKeenRouterDetail: View {
     }
 
     private func command(_ action: String, _ values: [String: Any], _ title: String) {
-        if local, action == "settings" {
-            preview(action, values, title)
-        } else if let config = control, config.pending == nil {
+        // Never fall back to unguarded local settings when trial support is absent.
+        if let config = control, config.pending == nil {
             var params = scope
             params["revision"] = config.revision
             params["action"] = action
@@ -285,10 +295,10 @@ private struct ZKeenRouterDetail: View {
         }
     }
 
-    @ViewBuilder private func settings(_ report: ZKeen.Report) -> some View {
+    @ViewBuilder private func settings(_ config: ZKeen.Control) -> some View {
         Section {
-            let dns = control?.network.settings.accept_dns ?? report.accept_dns
-            let routes = control?.network.settings.accept_routes ?? report.accept_routes
+            let dns = config.network.settings.accept_dns
+            let routes = config.network.settings.accept_routes
             Button(dns ? "Отключить DNS Tailscale" : "Принимать DNS Tailscale") {
                 command("settings", ["accept_dns": !dns], "DNS Tailscale")
             }
@@ -296,8 +306,7 @@ private struct ZKeenRouterDetail: View {
                 command("settings", ["accept_routes": !routes], "Маршруты Tailscale")
             }
         } header: { Text("Настройки роутера") }
-        footer: { Text(local ? "Изменения могут прервать связь. Проверьте другой способ доступа к роутеру." :
-            "После изменения сети подтвердите связь в течение двух минут. Без подтверждения панель вернёт настройки.") }
+        footer: { Text("Проверьте доступ к роутеру и подтвердите связь в течение двух минут. Без подтверждения панель вернёт настройки.") }
         if let control {
             if let lists = control.network.lists, !lists.isEmpty {
                 Section("Публикация списков") {
@@ -310,10 +319,12 @@ private struct ZKeenRouterDetail: View {
                     }
                 }
             }
-            Section("Обслуживание") {
-                Button("Создать резервную копию") { command("backup", [:], "Создать копию") }
-                Button("Перезапустить Tailscale") { command("restart-client", [:], "Перезапустить Tailscale") }
-                Button("Перезапустить панель") { command("restart-panel", [:], "Перезапустить панель") }
+            if !local {
+                Section("Обслуживание") {
+                    Button("Создать резервную копию") { command("backup", [:], "Создать копию") }
+                    Button("Перезапустить Tailscale") { command("restart-client", [:], "Перезапустить Tailscale") }
+                    Button("Перезапустить панель") { command("restart-panel", [:], "Перезапустить панель") }
+                }
             }
         }
     }
@@ -332,6 +343,13 @@ private struct ZKeenRouterDetail: View {
 
     private func decide(_ id: String, _ decision: String) {
         manager.run {
+            // Re-read over the current connection before accepting a trial. The
+            // server remains responsible for expiry if the phone loses access.
+            if decision == "confirm" {
+                try await load()
+                guard let trial = control?.pending, trial.id == id, trial.owner,
+                      !trial.failed, trial.seconds > 0 else { throw ZKeenError.changed }
+            }
             var params = scope
             params["id"] = id; params["decision"] = decision
             let reply: ZKeen.Acknowledgement = try await manager.api.read("fleet-decision", params)

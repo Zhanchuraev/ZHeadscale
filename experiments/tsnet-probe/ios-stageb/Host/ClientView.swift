@@ -267,6 +267,17 @@ struct ZNetworkView: View {
         List {
             if searchTerm.isEmpty || !vpn.running || vpn.providerUnavailable || vpn.retryingConnection {
                 connection
+                if !vpn.active && !vpn.busy, let failure = vpn.diagnosis {
+                    Section("Последнее отключение VPN") {
+                        Label(failure.title, systemImage: "stethoscope")
+                        Text(failure.advice).font(.footnote)
+                        HStack {
+                            Text(failure.date, style: .time)
+                            Spacer()
+                            Text(verbatim: failure.code)
+                        }.font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if (vpn.providerUnavailable || vpn.retryingConnection) {
                     ZProviderNotice(vpn: vpn)
                 }
@@ -1049,8 +1060,8 @@ private struct ZWidgetSettings: View {
                 }
                 LabeledContent("Общая группа", value: ZHSWidgetStore.container == nil ? "Недоступна" : "Доступна")
                 if let commandCount {
-                    LabeledContent("Команды в пакетах", value: "\(commandCount) из \(ZHSControlCommand.allCases.count)")
-                    if commandCount < ZHSControlCommand.allCases.count {
+                    LabeledContent("Команды в пакетах", value: "\(commandCount) из \(ZHSControlCatalog.expectedCount)")
+                    if commandCount < ZHSControlCatalog.expectedCount {
                         Text("Проверьте подпись. В приложении и виджете должны сохраниться папки Metadata.appintents.")
                             .font(.footnote).foregroundStyle(.orange)
                     }

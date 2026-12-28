@@ -19,7 +19,9 @@ xcrun swiftc "$ROOT/ios-stageb/Shared/ZHSWidgetState.swift" "$ROOT/ios-stageb/Sh
 "$TMP/widget-tests"
 xcrun swiftc "$HOST/DeviceDirectory.swift" "$TESTS/DeviceDirectoryTests.swift" -o "$TMP/directory-tests"
 "$TMP/directory-tests"
-xcrun swiftc "$HOST/DeviceDirectory.swift" "$HOST/KeenPanelAPI.swift" "$TESTS/KeenPanelTests.swift" -o "$TMP/keen-tests"
+xcrun swiftc "$HOST/DeviceDirectory.swift" "$HOST/KeenPanelAPI.swift" "$HOST/KeenGeoView.swift" \
+    "$HOST/KeenFolderSync.swift" "$HOST/DisconnectDiagnosis.swift" "$ROOT/ios-stageb/Shared/ZHSWidgetState.swift" \
+    "$TESTS/KeenPanelTests.swift" -o "$TMP/keen-tests"
 "$TMP/keen-tests"
 xcrun swiftc "$TUNNEL/RecoveryPolicy.swift" "$TESTS/RecoveryPolicyTests.swift" -o "$TMP/recovery-tests"
 "$TMP/recovery-tests"

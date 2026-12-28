@@ -1310,6 +1310,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler(h2tError("VPN уже подключён"))
             return
         }
+        ZHSWidgetStore.recordStop(nil)
         startupSender = H2TStartupSender(options: options)
         func reject(_ error: Error) {
             publish("error", error: error.localizedDescription)
@@ -1521,6 +1522,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         DispatchQueue.main.async {
             self.generation += 1
             self.suspendWiFiGateway()
+            ZHSWidgetStore.recordStop(.init(date: Date(), reason: reason.rawValue,
+                                             warning: self.preferences.bool(forKey: "networkWarning")))
             self.preferences.set("VPN отключён", forKey: "wifiGatewayStatus")
             self.recordTunnelEvent("iOS остановила VPN · \(String(describing: reason)) · код \(reason.rawValue)")
             self.publish("stopped")

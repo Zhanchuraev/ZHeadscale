@@ -124,6 +124,17 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
     }
 }
 
+struct ZTunnelStop: Codable {
+    let date: Date
+    let reason: Int
+    let warning: Bool
+
+    func recent(at time: Date, window: TimeInterval) -> Bool {
+        let age = time.timeIntervalSince(date)
+        return age >= 0 && age < window
+    }
+}
+
 struct ZRoutersSnapshot: Codable {
     static let kind = "ZHeadscaleRouters"
     struct Row: Codable {
@@ -131,6 +142,18 @@ struct ZRoutersSnapshot: Codable {
         let online, accessible: Bool
         let temperature: Int?
         let alerts: Int
+    }
+    struct Selection: Codable {
+        var warningsOnly = false
+        var page = 0
+
+        func rows(in value: ZRoutersSnapshot) -> [Row] {
+            warningsOnly ? value.rows.filter { !$0.online || !$0.accessible || $0.alerts > 0 } : value.rows
+        }
+        mutating func advance(filter: Bool) {
+            if filter { warningsOnly.toggle(); page = 0 }
+            else { page = (0...1_000_000).contains(page) ? page + 1 : 0 }
+        }
     }
     let date: Date
     let rows: [Row]
@@ -181,8 +204,41 @@ enum ZHSWidgetStore {
             .appendingPathComponent("vpn-status-v1.json", isDirectory: false)
     }()
 
+    // Only the last stop code, timestamp and warning flag cross processes.
+    private static var stopURL: URL? {
+        container?.deletingLastPathComponent().appendingPathComponent("vpn-stop-v1.json")
+    }
+    static func recordStop(_ event: ZTunnelStop?) {
+        guard let file = stopURL else { return }
+        guard let event else { try? FileManager.default.removeItem(at: file); return }
+        try? JSONEncoder().encode(event).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+    static func lastStop() -> ZTunnelStop? {
+        guard let file = stopURL, let data = try? Data(contentsOf: file), data.count < 512 else { return nil }
+        return try? JSONDecoder().decode(ZTunnelStop.self, from: data)
+    }
+
     static var routersURL: URL? {
         container?.deletingLastPathComponent().appendingPathComponent("router-overview-v1.json")
+    }
+
+    // Navigation uses a separate, non-sensitive record. An intent must
+    // neither extend the lifetime of a snapshot nor restore a cleared one.
+    private static var selectionURL: URL? {
+        container?.deletingLastPathComponent().appendingPathComponent("router-selection-v1.json")
+    }
+    static func routerSelection() -> ZRoutersSnapshot.Selection {
+        guard let url = selectionURL, let data = try? Data(contentsOf: url), data.count < 128,
+              let value = try? JSONDecoder().decode(ZRoutersSnapshot.Selection.self, from: data),
+              (0...1_000_001).contains(value.page) else { return .init() }
+        return value
+    }
+    @MainActor static func navigateRouters(filter: Bool) throws {
+        guard let url = selectionURL, readRouters() != nil else { return }
+        var selection = routerSelection()
+        selection.advance(filter: filter)
+        try JSONEncoder().encode(selection).write(to: url, options: [.atomic, .completeFileProtection])
+        WidgetCenter.shared.reloadTimelines(ofKind: ZRoutersSnapshot.kind)
     }
 
     static func updateRouters(_ value: ZRoutersSnapshot?) throws {
@@ -192,6 +248,7 @@ enum ZHSWidgetStore {
         } else if FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.removeItem(at: file)
         }
+        if value == nil, let url = selectionURL { try? FileManager.default.removeItem(at: url) }
         WidgetCenter.shared.reloadTimelines(ofKind: ZRoutersSnapshot.kind)
     }
 

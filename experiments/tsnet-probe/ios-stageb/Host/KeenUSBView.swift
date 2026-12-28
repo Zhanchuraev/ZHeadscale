@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-private final class ZExportedFile: Identifiable {
+final class ZExportedFile: Identifiable {
     let url: URL
     // Created exclusively by ZKeenClient.download in a unique temporary folder.
     init(_ url: URL) { self.url = url }
@@ -111,6 +111,14 @@ struct ZKeenUSB: View {
             } else {
                 if let free = folder.free {
                     LabeledContent("Свободно", value: size(Int64(clamping: free)))
+                }
+                if trash == nil {
+                    NavigationLink {
+                        ZKeenFolderSync(manager: manager, disk: volume, path: folder.path) {
+                            try await load(volume.id, folder.path, 0)
+                        }
+                    } label: { Label("Сравнить и синхронизировать", systemImage: "arrow.triangle.2.circlepath") }
+                    .disabled(manager.busy)
                 }
                 Button("Загрузить файл") { pick = true }
                 Button("Создать папку") { ask(.mkdir) }
