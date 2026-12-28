@@ -16,6 +16,9 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
     var routeCount: Int? = nil
     // Nil when this profile has no explicit sources or is changing.
     var externalRoutes: Bool? = nil
+    // Random identifier for a pin, never a source ID or a list name.
+    var listToken: String? = nil
+    var listEnabled: Bool? = nil
     var transport: String { connected ? "WireGuard" : "" }
     var hasExitActivity: Bool { servingExit || pausedAt != nil }
     static var offline: Self { .make(connected: false, phase: "disabled", exitID: "", subnets: "", since: nil) }
@@ -102,7 +105,10 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
 
     static func make(connected: Bool, phase: String, exitID: String, subnets: String,
                      since: Date?, pausedAt: Date? = nil, independent: Bool = false, now: Date = Date(),
-                     warning: Bool = false, routeCount: Int = 0, externalRoutes: Bool? = nil) -> Self {
+                     warning: Bool = false, routeCount: Int = 0, externalRoutes: Bool? = nil,
+                     listToken: String? = nil, listEnabled: Bool? = nil) -> Self {
+        let hasPin = connected && exitID.isEmpty && externalRoutes == true &&
+            UUID(uuidString: listToken ?? "") != nil && listEnabled != nil
         let serving = connected && phase == "exit" && exitID.isEmpty
         let advertising = connected && (phase == "advertising" || serving)
         let count = advertising ? subnets.split(separator: ",").filter {
@@ -116,11 +122,13 @@ struct ZHSWidgetSnapshot: Codable, Equatable {
                         (phase == "disabled" || phase == "advertising"),
                     warning: connected && warning ? true : nil,
                     routeCount: connected && routeCount > 0 ? routeCount : nil,
-                    externalRoutes: connected && exitID.isEmpty ? externalRoutes : nil)
+                    externalRoutes: connected && exitID.isEmpty ? externalRoutes : nil,
+                    listToken: hasPin ? listToken : nil, listEnabled: hasPin ? listEnabled : nil)
     }
 
     func samePresentation(as other: Self) -> Bool {
         warning == other.warning && routeCount == other.routeCount &&
+        listToken == other.listToken && listEnabled == other.listEnabled &&
         connected == other.connected && servingExit == other.servingExit &&
         usingExit == other.usingExit && since == other.since && externalRoutes == other.externalRoutes &&
         pausedAt == other.pausedAt && canPause == other.canPause &&

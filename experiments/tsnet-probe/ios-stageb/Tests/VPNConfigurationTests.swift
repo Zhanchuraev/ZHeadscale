@@ -310,9 +310,48 @@ struct VPNConfigurationTests {
         precondition(sync.catalogStatus(["siteUnavailable": 1], roots: 0, verified: true).contains("доступ"))
         precondition(!sync.catalogStatus([:], roots: 2, verified: false).contains("DNS"))
         precondition(H2TReceivePolicy(lan: true).catalogStatus([:], roots: 1, verified: true).isEmpty)
+        testListPin()
         try testSiteCatalog()
         print("Independent publication, scoped public sources, LAN reception, legacy and JIT exclusions passed")
         print("Headscale standalone preferences, override expiration and registration messaging passed")
+    }
+
+    private static func testListPin() {
+        typealias Gateway = H2TVPNPreferences.WiFiGateway
+        let pin = H2TListPin(source: "router", key: "first")
+        for keys in [["first", "second"], ["first"]] {
+            let row = ["owner": ["phone"], "peers": ["router", "other"], "readers": ["friend"],
+                       "lists.router": keys, "standby.router": ["backup"], "lists.other": ["first"], "widgetList": pin.stored]
+            let input: [String: Any] = ["routeSources": ["work": row, "home": ["owner": ["phone"], "peers": ["third"]]],
+                                        "acceptLAN": true, "enabled": true, "subnet": "192.168.10.0/24", "exit": true,
+                                        "sharePublic": true, "publicRoutes": "example.org", "independentExit": true]
+            let original = Gateway(input)
+            precondition(Gateway.changingList(input, scope: "work", token: UUID().uuidString, enabled: false) == nil)
+            precondition(Gateway.changingList(input, scope: "home", token: pin.token, enabled: false) == nil)
+            let paused = Gateway.changingList(input, scope: "work", token: pin.token, enabled: false)!
+            let filtered = Gateway(paused)
+            let active = filtered.receivePolicy(scope: "work")
+            precondition(active.lan && active.readers == ["friend"] && active.siteKeys["other"] == ["first"])
+            precondition(filtered.receivePolicy(scope: "home") == original.receivePolicy(scope: "home"))
+            precondition(filtered.receivePolicy(scope: "work", includePaused: true) == original.receivePolicy(scope: "work"))
+            precondition(filtered.siteReception(scope: "work") == true && filtered.listPin(scope: "work")?.paused == true)
+            if keys.count == 1 {
+                precondition(active.sourceIDs == ["other"] && active.siteKeys["router"] == nil && active.standby.isEmpty)
+            } else {
+                precondition(active.siteKeys["router"] == ["second"] && active.standby["router"] == "backup")
+            }
+            precondition(Gateway.changingList(paused, scope: "work", token: pin.token, enabled: false) == nil)
+            let allOff = Gateway.changingReception(paused, scope: "work", enabled: false)!
+            precondition(Gateway.changingList(allOff, scope: "work", token: pin.token, enabled: true) == nil)
+            let allOn = Gateway.changingReception(allOff, scope: "work", enabled: true)!
+            precondition(Gateway(allOn) == filtered)
+            let resumed = Gateway.changingList(allOn, scope: "work", token: pin.token, enabled: true)!
+            precondition(Gateway(resumed) == original)
+        }
+        let only = ["owner": ["phone"], "peers": ["router"], "lists.router": ["first"], "widgetList": pin.stored]
+        let lone: [String: Any] = ["routeSources": ["work": only]]
+        let off = Gateway(Gateway.changingList(lone, scope: "work", token: pin.token, enabled: false)!)
+        precondition(!off.receivePolicy(scope: "work").enabled && off.siteReception(scope: "work") == true)
     }
 
     private static func testSiteCatalog() throws {

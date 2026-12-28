@@ -1243,6 +1243,7 @@ final class H2TVPNController: ObservableObject {
                         if checked.acceptExternal {
                             entry["peers"] = checked.sourceIDs.sorted()
                             if checked.externalPaused { entry["paused"] = ["1"] }
+                            if let pin = checked.listPin { entry["widgetList"] = pin.stored }
                             for (id, keys) in checked.selectedLists { entry["lists." + id] = keys }
                             for (id, reserve) in checked.standby { entry["standby." + id] = [reserve] }
                         }
@@ -1662,16 +1663,25 @@ extension H2TVPNController {
         let oldGateway = wifiGatewaySettings
         let error: String
         switch command {
-        case .routesPause, .routesResume:
+        case .routesPause, .routesResume, .listPause, .listResume:
             guard let oldGateway, let scope = report.routeScope, !report.profileNetwork.isEmpty,
                   report.gatewayPhase != .invalid, report.gatewayPhase != .failed,
                   report.installedExternal != nil, !report.recoveryEpoch.isEmpty,
                   let document = profileDocument, report.appliedRevision == document.revision.uuidString,
                   routeSettingsServer == server, scope == document.routeSourceKey(server: server, network: currentNetwork),
-                  let cached = ZHSWidgetStore.read(), cached.valid(at: Date()), cached.externalRoutes == current.externalRoutes,
-                  let next = H2TVPNPreferences.WiFiGateway.changingReception(oldGateway, scope: scope,
-                                                                             enabled: command == .routesResume)
+                  let cached = ZHSWidgetStore.read(), cached.valid(at: Date()), cached.externalRoutes == current.externalRoutes
             else { throw Self.controlStale }
+            let next: [String: Any]?
+            if command.changesList {
+                guard let token = current.listToken, cached.listToken == token, cached.listEnabled == current.listEnabled
+                else { throw Self.controlStale }
+                next = H2TVPNPreferences.WiFiGateway.changingList(oldGateway, scope: scope, token: token,
+                                                                  enabled: command == .listResume)
+            } else {
+                next = H2TVPNPreferences.WiFiGateway.changingReception(oldGateway, scope: scope,
+                                                                       enabled: command == .routesResume)
+            }
+            guard let next else { throw Self.controlStale }
             error = saveGateway(next, fromControl: true)
         case .start, .resume: error = setSharingExit(true, fromControl: true)
         case .pause: error = pauseSharingExit(fromControl: true)
@@ -1703,7 +1713,9 @@ extension H2TVPNController {
                       !after.fullTunnel, after.exitID.isEmpty else { throw Self.controlStale }
                 if let scope = after.routeScope, scope != report.routeScope { throw Self.controlStale }
             }
-            if command.confirmed(controlSnapshot(after), pauseDate: pauseDate, settled: after.gatewaySettled == true) {
+            if command.changesList, let token = after.listToken, token != report.listToken { throw Self.controlStale }
+            if command.confirmed(controlSnapshot(after), pauseDate: pauseDate, settled: after.gatewaySettled == true,
+                                 listToken: report.listToken) {
                 await showControlResult(controlSnapshot(after), startActivity: command == .start || command == .resume)
                 return
             }
@@ -1738,7 +1750,8 @@ extension H2TVPNController {
                      pausedAt: report.exitPausedAt, independent: wifiGatewaySettings?["independentExit"] as? Bool == true,
                      warning: report.networkWarning == true, routeCount: report.installedExternal?.count ?? 0,
                      externalRoutes: !report.fullTunnel && report.gatewaySettled == true &&
-                        report.installedExternal != nil ? report.externalRoutes : nil)
+                        report.installedExternal != nil ? report.externalRoutes : nil,
+                     listToken: report.listToken, listEnabled: report.listEnabled)
     }
 
     private func showControlResult(_ snapshot: ZHSWidgetSnapshot, startActivity: Bool) async {

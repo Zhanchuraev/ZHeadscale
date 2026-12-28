@@ -40,6 +40,26 @@ enum WidgetTests {
         precondition(disable.confirmed(suspendedRoutes, pauseDate: nil, settled: true))
         precondition(enable.confirmed(receiving, pauseDate: nil, settled: true))
         precondition(receiving.requiresReload(after: suspendedRoutes))
+        let pinToken = UUID().uuidString
+        func pinned(_ enabled: Bool, global: Bool = true, exit: String = "") -> ZHSWidgetSnapshot {
+            .make(connected: true, phase: "disabled", exitID: exit, subnets: "", since: date, now: date,
+                  routeCount: 3, externalRoutes: global, listToken: pinToken, listEnabled: enabled)
+        }
+        let on = pinned(true), off = pinned(false)
+        for (command, prior, next) in [(ZHSControlCommand.listPause, on, off), (.listResume, off, on)] {
+            precondition(command.changesList && command.changesRoutes)
+            precondition(command.decision(prior, requested: false, remote: false) == .apply)
+            precondition(command.decision(next, requested: false, remote: false) == .satisfied)
+            for stale in [receiving, .offline, pinned(true, global: false), pinned(false, exit: "other")] {
+                precondition(command.decision(stale, requested: false, remote: false) == .unavailable)
+            }
+            precondition(command.decision(prior, requested: false, remote: true) == .unavailable)
+            precondition(!command.confirmed(next, pauseDate: nil, settled: false, listToken: pinToken))
+            precondition(!command.confirmed(prior, pauseDate: nil, settled: true, listToken: pinToken))
+            precondition(!command.confirmed(next, pauseDate: nil, settled: true, listToken: UUID().uuidString))
+            precondition(command.confirmed(next, pauseDate: nil, settled: true, listToken: pinToken))
+            precondition(next.requiresReload(after: prior))
+        }
         let sharing = state(true, "exit")
         precondition(sharing.servingExit && sharing.subnetCount == 2 && sharing.canPause && sharing.hasExitActivity)
         let routes = ZHSWidgetSnapshot.make(connected: true, phase: "exit", exitID: "", subnets: "",

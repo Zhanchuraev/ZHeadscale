@@ -220,22 +220,36 @@ private struct VPNWidgetView: View {
                     } else {
                         unavailableCommands
                     }
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         if let url = URL(string: "zheadscale://files") {
-                            Link(destination: url) { Image(systemName: "folder.fill").frame(minWidth: 36, minHeight: 32) }
+                            Link(destination: url) { Image(systemName: "folder.fill").frame(maxWidth: .infinity, minHeight: 32) }
                                 .accessibilityLabel("Открыть входящие файлы")
                         }
                         if let enabled = entry.status?.externalRoutes {
                             ZHSControlButton(enabled ? .routesPause : .routesResume) {
                                 Image(systemName: enabled ? "arrow.triangle.branch" : "pause.circle")
                                     .foregroundStyle(enabled ? accent : Color.orange)
-                                    .frame(minWidth: 36, minHeight: 32)
+                                    .frame(maxWidth: .infinity, minHeight: 32)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(enabled ? "Приостановить внешние маршруты" : "Возобновить внешние маршруты")
                         }
+                        if let enabled = entry.status?.listEnabled {
+                            ZHSControlButton(enabled ? .listPause : .listResume) {
+                                HStack(spacing: 1) {
+                                    Image(systemName: "list.bullet")
+                                    Image(systemName: enabled ? "pause.fill" : "play.fill").font(.caption2)
+                                }
+                                .foregroundStyle(enabled ? accent : Color.orange)
+                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(enabled ? "Приостановить закреплённый список" : "Возобновить закреплённый список")
+                            .accessibilityHint("Остальные списки сохранятся")
+                        }
                         if let url = URL(string: "zheadscale://routers") {
-                            Link(destination: url) { Image(systemName: "wifi.router.fill").frame(minWidth: 36, minHeight: 32) }
+                            Link(destination: url) { Image(systemName: "wifi.router.fill").frame(maxWidth: .infinity, minHeight: 32) }
                                 .accessibilityLabel("Открыть панели роутеров")
                         }
                     }.foregroundStyle(accent)

@@ -19,7 +19,7 @@ import zipfile
 GEN = runpy.run_path(str(Path(__file__).parent / "intent-index/appintents-metadata.py"))
 APP = "Payload/ZHeadscale.app"
 BUNDLES = {"ZHeadscale": APP, "ZHeadscaleWidgets": APP + "/PlugIns/ZHeadscaleWidgets.appex"}
-INTENTS = {f"ZHS{name}Intent" for name in ("Start", "Pause", "Resume", "Stop", "Connect", "Disconnect", "Refresh", "RouterNext", "RouterFilter", "RoutesPause", "RoutesResume")}
+INTENTS = {f"ZHS{name}Intent" for name in ("Start", "Pause", "Resume", "Stop", "Connect", "Disconnect", "Refresh", "RouterNext", "RouterFilter", "RoutesPause", "RoutesResume", "ListPause", "ListResume")}
 LIVE = "AppIntents.LiveActivityIntent"
 
 

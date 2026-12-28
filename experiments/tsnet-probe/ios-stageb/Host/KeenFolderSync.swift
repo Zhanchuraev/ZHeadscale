@@ -30,12 +30,55 @@ enum ZFolderSync {
             !directory && (try? ZFolderSync.split(name)) != nil && (0...maxSize).contains(size) && modified != nil
         }
     }
+    struct Pair {
+        let local: Local
+        let remote: ZKeen.Entry
+
+        // Compare a stamped download in bounded blocks. Never install it or
+        // open the local file for writing. Reject stale, short or changed files.
+        func identical(in root: URL, download: URL) throws -> Bool {
+            let url = try ZFolderSync.target(root, relative: local.name, create: false)
+            func validate() throws {
+                guard local.transferable, remote.name == local.name, remote.size == local.size,
+                      unchangedPath(url, under: root, relative: local.name),
+                      try localItem(url, relative: local.name) == local,
+                      try localItem(download).size == local.size else { throw ZKeenError.changed }
+            }
+            try validate()
+            let left = try FileHandle(forReadingFrom: url)
+            defer { try? left.close() }
+            let right = try FileHandle(forReadingFrom: download)
+            defer { try? right.close() }
+            var remaining = Int(local.size)
+            var same = true
+            while remaining > 0 {
+                try Task.checkCancellation()
+                let n = min(remaining, 256 * 1024)
+                guard let a = try left.read(upToCount: n), a.count == n,
+                      let b = try right.read(upToCount: n), b.count == n else { throw ZKeenError.changed }
+                if a != b { same = false; break }
+                remaining -= n
+            }
+            try validate()
+            return same
+        }
+    }
+
     struct Plan {
         let send: [Local]
         let receive: [ZKeen.Entry]
-        let conflicts: [String]
-        let sameSize: Int
+        var conflicts: [String]
+        var pending: [Pair]
         let excluded: Int
+        var identical = 0
+        var pendingBytes: Int64 { pending.reduce(0) { $0 + $1.local.size } }
+
+        mutating func record(_ pair: Pair, identical match: Bool) {
+            guard let i = pending.firstIndex(where: { $0.local == pair.local && $0.remote.stamp == pair.remote.stamp }) else { return }
+            pending.remove(at: i)
+            if match { identical += 1 }
+            else { conflicts.append(pair.local.name) }
+        }
 
         static func compare(_ local: [Local], _ remote: [ZKeen.Entry]) throws -> Plan {
             guard local.count <= maxItems, remote.count <= maxItems else { throw ZKeenError.oversized }
@@ -45,7 +88,7 @@ enum ZFolderSync {
             var receive: [ZKeen.Entry] = []
             var conflicts: [String] = []
             var excluded = 0
-            var same = 0
+            var pairs = [Pair]()
             // A parent is traversable only after its spelling and type were
             // checked. A conflicting directory blocks its whole subtree.
             var folders: Set<String> = [""]
@@ -71,7 +114,9 @@ enum ZFolderSync {
                 let canReceive = b.map { !$0.dir && $0.partial != true &&
                     ZKeen.hex($0.stamp,64) && (0...maxSize).contains($0.size) } ?? false
                 if let a, let b {
-                    if canSend && canReceive && a.name == b.name && a.size == b.size { same += 1 }
+                    if canSend && canReceive && a.name.utf8.elementsEqual(b.name.utf8) && a.size == b.size {
+                        pairs.append(Pair(local: a, remote: b))
+                    }
                     else { conflicts.append(b.name) }
                 } else if let a, canSend {
                     send.append(a)
@@ -79,7 +124,7 @@ enum ZFolderSync {
                     receive.append(b)
                 } else { excluded += 1 }
             }
-            return Plan(send: send, receive: receive, conflicts: conflicts, sameSize: same, excluded: excluded)
+            return Plan(send: send, receive: receive, conflicts: conflicts, pending: pairs, excluded: excluded)
         }
     }
 
@@ -220,14 +265,23 @@ struct ZKeenFolderSync: View {
 
     @ViewBuilder private func queue(_ plan: ZFolderSync.Plan) -> some View {
         Section("Сравнение") {
-            LabeledContent("Совпали имя и размер", value: String(plan.sameSize))
+            LabeledContent("Содержимое совпало", value: String(plan.identical))
+            if !plan.pending.isEmpty {
+                DisclosureGroup("Не проверено · \(plan.pending.count)") {
+                    ForEach(plan.pending, id: \.local.name) { pair in Text(verbatim: pair.local.name) }
+                }
+                let volume = ByteCountFormatter.string(fromByteCount: plan.pendingBytes, countStyle: .file)
+                Button("Сверить содержимое · загрузить до " + volume) { verify(plan) }
+                    .disabled(manager.busy)
+                Text("Для сверки одноимённых файлов одинакового размера приложение по очереди скачает временные копии с USB. Непроверенные файлы останутся на месте.").font(.footnote)
+            }
             LabeledContent("Исключено", value: String(plan.excluded))
             if !plan.conflicts.isEmpty {
                 DisclosureGroup("Конфликты · \(plan.conflicts.count)") {
                     ForEach(plan.conflicts, id: \.self) { name in Text(verbatim: name) }
                 }
             }
-            Text("Содержимое одноимённых файлов не сверяется. При конфликте переименуйте нужную копию и сравните снова.").font(.footnote)
+            Text("При конфликте переименуйте нужную копию и сравните снова.").font(.footnote)
             Button("Копировать выбранные · \(selected.count)") { prompt = true }
                 .disabled(selected.isEmpty || manager.busy)
         }
@@ -333,6 +387,39 @@ struct ZKeenFolderSync: View {
             let local = try await Task.detached { try ZFolderSync.scan(folder, nested: recursive) }.value
             let (usb, _) = try await remote(recursive)
             plan = try ZFolderSync.Plan.compare(local, usb)
+        }
+    }
+
+    private func verify(_ snapshot: ZFolderSync.Plan) {
+        guard let folder = directory, !snapshot.pending.isEmpty else { return }
+        manager.run {
+            guard folder.startAccessingSecurityScopedResource() else { throw ZKeenError.forbidden }
+            defer { folder.stopAccessingSecurityScopedResource() }
+            var checked = snapshot
+            copying = true
+            stopped = false
+            defer {
+                copying = false
+                plan = checked
+                progress = "Проверено · \(snapshot.pending.count - checked.pending.count) из \(snapshot.pending.count)"
+            }
+            for (index, pair) in snapshot.pending.enumerated() {
+                if stopped || Task.isCancelled { break }
+                progress = "Сверка \(index + 1) из \(snapshot.pending.count) · " + pair.local.name
+                do {
+                    let relative = try ZFolderSync.split(pair.remote.name)
+                    let parent = relative.folder.isEmpty ? path : try ZFolderSync.joined(path, relative.folder)
+                    let file = try await manager.api.download(pair.remote.named(relative.leaf), volume: disk.id, folder: parent)
+                    let temporary = ZExportedFile(file)
+                    defer { withExtendedLifetime(temporary) {} }
+                    let match = try await Task.detached { try pair.identical(in: folder, download: file) }.value
+                    checked.record(pair, identical: match)
+                } catch {
+                    // A read failure is neither a match nor permission to replace.
+                    manager.errorText = "Сверка прервана. Обновите список файлов и проверьте доступ к обеим папкам."
+                    break
+                }
+            }
         }
     }
 

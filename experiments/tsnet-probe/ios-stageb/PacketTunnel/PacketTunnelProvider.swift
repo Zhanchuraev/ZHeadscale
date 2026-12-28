@@ -69,6 +69,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var gatewayRevision = 0
     private var appliedGatewayRevision: Int?
     private var lastGateway: GatewayRequest?
+    // The bridge and NEPacketTunnelNetworkSettings complete independently.
+    // Expose an action only after both acknowledged the exact same pin.
+    private var appliedList: H2TListPin?
+    private var confirmedList: H2TListPin? {
+        guard appliedGatewayRevision == gatewayRevision, !profileNeedsReconcile, !incomingNeedsRefresh,
+              !preferences.bool(forKey: "fullTunnel"), lastGateway?.externalRoutes == true,
+              let pin = lastGateway?.listPin, pin == appliedList else { return nil }
+        return pin
+    }
     private var lastGatewayRefresh: TimeInterval = 0
     private var routeInterface = ""
     private var appliedIncoming = [String]()
@@ -125,7 +134,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             warning: preferences.bool(forKey: "networkWarning"),
             routeCount: appliedIncoming.filter(H2TWiFiRoutes.isPublicSite).count,
             externalRoutes: appliedGatewayRevision == gatewayRevision && !preferences.bool(forKey: "fullTunnel")
-                ? lastGateway?.externalRoutes : nil)
+                ? lastGateway?.externalRoutes : nil,
+            listToken: confirmedList?.token, listEnabled: confirmedList.map { !$0.paused })
         ZHSWidgetStore.publish(state)
     }
     private var pendingRegistrationURL = ""
@@ -186,6 +196,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                               ? nil : self.appliedIncoming,
                                           routeScope: self.lastGateway?.routeScope,
                                           externalRoutes: self.lastGateway?.externalRoutes,
+                                          listPin: self.confirmedList,
                                           traffic: self.packetPump?.trafficSnapshot())
                 completionHandler?(try? JSONEncoder().encode(report))
             }
@@ -375,6 +386,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             siteStatus = ""
             currentReceive = H2TReceivePolicy()
             incomingNeedsRefresh = false
+            appliedList = nil
             lastGateway = nil
             routeInterface = ""
             gatewayMessage = "Выключено"
@@ -526,6 +538,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         var receive = H2TReceivePolicy()
         var routeScope: String?
         var externalRoutes: Bool?
+        var listPin: H2TListPin?
         var publicRoutes = ""
         var siteLists: [String: [String]] = [:]
         var link = ""
@@ -558,8 +571,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let published = settings.sharePublic == true ? settings.publicRoutes ?? "" : ""
         let external = settings.siteReception(scope: scope)
         let routeScope = external != nil ? scope : nil
+        let pin = external == true ? settings.listPin(scope: scope) : nil
         guard settings.enabled || independent || receive.enabled || !published.isEmpty else {
-            return GatewayRequest(routeScope: routeScope, externalRoutes: external)
+            return GatewayRequest(routeScope: routeScope, externalRoutes: external, listPin: pin)
         }
         guard network != nil, let connected = connectedNetworks() else {
             return GatewayRequest(phase: .waiting, idleStatus: "Ожидаю подключения к сети")
@@ -572,7 +586,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let exclusions = prefixes.joined(separator: ",")
         var request = GatewayRequest(localSubnet: exclusions, exit: independent, receive: receive,
-                                     routeScope: routeScope, externalRoutes: external,
+                                     routeScope: routeScope, externalRoutes: external, listPin: pin,
                                      publicRoutes: published, siteLists: receive.readers.isEmpty ? [:] : settings.siteLists ?? [:], link: published.isEmpty ? "" : routeInterface)
         guard settings.enabled else { return request }
         guard let selected else {
@@ -853,7 +867,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let exclusions = local?.joined(separator: ",") ?? ""
         if !starting, !accepting, appliedIncoming.isEmpty, appliedSites.isEmpty, selected.route.exitID == nil, currentID.isEmpty, !profileNeedsReconcile,
            selected.route.networkDNS == useNetworkDNSInSplitTunnel {
-            acknowledge(selected, revision: revision, exitID: "", lan: false, dns: selected.route.networkDNS)
+            incomingNeedsRefresh = false
+            acknowledge(selected, revision: revision, exitID: "", lan: false, dns: selected.route.networkDNS, listPin: gateway.listPin)
             if runAsExit { updateWiFiGateway(for: network) }
             return
         }
@@ -911,7 +926,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                    H2TWiFiRoutes.networkCover(incoming) == H2TWiFiRoutes.networkCover(self.appliedIncoming) {
                     self.appliedIncoming = incoming
                     self.policyChanging = false
-                    self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns)
+                    self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns, listPin: gateway.listPin)
                     if runAsExit { self.updateWiFiGateway(for: network) }
                     return
                 }
@@ -950,7 +965,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                                 self.appliedSites = sites
                                 self.reportRoutes()
                                 self.profileNeedsReconcile = false
-                                self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns)
+                                self.acknowledge(selected, revision: revision, exitID: target, lan: lan, dns: dns, listPin: gateway.listPin)
                                 if !self.profileCurrent(lookup, revision) {
                                     self.retryProfile()
                                 } else if starting {
@@ -1010,12 +1025,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    private func acknowledge(_ selection: H2TProfileSelection, revision: UUID, exitID: String, lan: Bool, dns: Bool) {
+    private func acknowledge(_ selection: H2TProfileSelection, revision: UUID, exitID: String, lan: Bool, dns: Bool,
+                             listPin: H2TListPin?) {
+        appliedList = listPin
         allowLocalNetwork = lan
         useNetworkDNSInSplitTunnel = dns
         preferences.set(exitID, forKey: "activeExitNodeID")
-        refreshWidget()
         preferences.set(!exitID.isEmpty, forKey: "fullTunnel")
+        refreshWidget()
         reportRoutes()
         preferences.set(lan, forKey: "allowLocalNetworkActive")
         preferences.set(dns, forKey: "useNetworkDNSInSplitTunnelActive")

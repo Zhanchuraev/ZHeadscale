@@ -5,7 +5,10 @@ import Foundation
 enum ZHSControlCommand: String, CaseIterable {
     case start, pause, resume, stop, connect, disconnect, refresh, routesPause, routesResume
 
-    var changesRoutes: Bool { self == .routesPause || self == .routesResume }
+    case listPause, listResume
+
+    var changesList: Bool { self == .listPause || self == .listResume }
+    var changesRoutes: Bool { self == .routesPause || self == .routesResume || changesList }
 
     enum Decision: Equatable { case apply, satisfied, unavailable }
 
@@ -14,6 +17,10 @@ enum ZHSControlCommand: String, CaseIterable {
         case .connect: return current.connected ? .satisfied : .apply
         case .disconnect: return current.connected ? .apply : .satisfied
         case .refresh: return .satisfied
+        case .listPause, .listResume:
+            guard current.connected, !current.usingExit, !remote, current.externalRoutes == true,
+                  current.listToken != nil, let enabled = current.listEnabled else { return .unavailable }
+            return enabled == (self == .listResume) ? .satisfied : .apply
         case .routesPause, .routesResume:
             guard current.connected, !current.usingExit, !remote,
                   let active = current.externalRoutes else { return .unavailable }
@@ -57,13 +64,16 @@ enum ZHSControlCommand: String, CaseIterable {
     }
 
     /// The bridge may acknowledge a saved request before applying its routes.
-    func confirmed(_ state: ZHSWidgetSnapshot, pauseDate: Date?, settled: Bool) -> Bool {
+    func confirmed(_ state: ZHSWidgetSnapshot, pauseDate: Date?, settled: Bool, listToken: String? = nil) -> Bool {
         guard state.connected && settled else { return false }
         switch self {
         case .start, .resume: return state.servingExit && !state.usingExit && state.pausedAt == nil
         case .pause:
             guard !state.servingExit, let paused = state.pausedAt, let pauseDate else { return false }
             return abs(paused.timeIntervalSince(pauseDate)) < 0.01
+        case .listPause, .listResume:
+            return !state.usingExit && state.externalRoutes == true && listToken != nil &&
+                listToken == state.listToken && state.listEnabled == (self == .listResume)
         case .routesPause: return !state.usingExit && state.externalRoutes == false && (state.routeCount ?? 0) == 0
         case .routesResume: return !state.usingExit && state.externalRoutes == true
         case .stop: return !state.hasExitActivity
@@ -187,6 +197,26 @@ public struct ZHSRoutesResumeIntent: LiveActivityIntent {
     }
 }
 
+public struct ZHSListPauseIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Приостановить закреплённый список"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try await executeControl(.listPause)
+        return .result()
+    }
+}
+
+public struct ZHSListResumeIntent: LiveActivityIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Возобновить закреплённый список"
+    public static let isDiscoverable = false
+    @MainActor public func perform() async throws -> some IntentResult {
+        try await executeControl(.listResume)
+        return .result()
+    }
+}
+
 public struct ZHSRouterFilterIntent: LiveActivityIntent {
     public init() {}
     public static let title: LocalizedStringResource = "Все роутеры или только с предупреждениями"
@@ -214,7 +244,8 @@ enum ZHSControlCatalog {
     private static let actions: [any LiveActivityIntent] = [
         ZHSStartIntent(), ZHSPauseIntent(), ZHSResumeIntent(), ZHSStopIntent(),
         ZHSConnectIntent(), ZHSDisconnectIntent(), ZHSRefreshIntent(),
-        ZHSRouterFilterIntent(), ZHSRouterNextIntent(), ZHSRoutesPauseIntent(), ZHSRoutesResumeIntent()
+        ZHSRouterFilterIntent(), ZHSRouterNextIntent(), ZHSRoutesPauseIntent(), ZHSRoutesResumeIntent(),
+        ZHSListPauseIntent(), ZHSListResumeIntent()
     ]
     static var expectedCount: Int { actions.count }
 
@@ -260,6 +291,8 @@ struct ZHSControlButton<Content: View>: View {
         case .stop: Button(intent: ZHSStopIntent(), label: content)
         case .connect: Button(intent: ZHSConnectIntent(), label: content)
         case .disconnect: Button(intent: ZHSDisconnectIntent(), label: content)
+        case .listPause: Button(intent: ZHSListPauseIntent(), label: content)
+        case .listResume: Button(intent: ZHSListResumeIntent(), label: content)
         case .routesPause: Button(intent: ZHSRoutesPauseIntent(), label: content)
         case .routesResume: Button(intent: ZHSRoutesResumeIntent(), label: content)
         case .refresh: Button(intent: ZHSRefreshIntent(), label: content)

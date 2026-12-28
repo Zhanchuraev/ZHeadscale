@@ -214,6 +214,35 @@ struct H2TReceivePolicy: Equatable {
     }
 }
 
+// Only the opaque ID and the effective state are sent to the widget.
+struct H2TListPin: Equatable {
+    let source: String
+    let key: String
+    let token: String
+    var paused: Bool
+
+    init(source: String, key: String) {
+        self.source = source
+        self.key = key
+        token = UUID().uuidString
+        paused = false
+    }
+
+    init?(row: [String: [String]]) {
+        guard let fields = row["widgetList"], fields.count == 4,
+              !fields[0].isEmpty, !fields[1].isEmpty, UUID(uuidString: fields[2]) != nil,
+              fields[3] == "0" || fields[3] == "1",
+              row["peers"]?.contains(fields[0]) == true,
+              row["lists." + fields[0]]?.contains(fields[1]) == true else { return nil }
+        source = fields[0]
+        key = fields[1]
+        token = fields[2]
+        paused = fields[3] == "1"
+    }
+
+    var stored: [String] { [source, key, token, paused ? "1" : "0"] }
+}
+
 struct H2TVPNPreferences: Codable, Equatable {
     static let configurationKey = "zheadscalePreferences"
     static let messageAction = "applyPreferences"
@@ -293,12 +322,30 @@ struct H2TVPNPreferences: Codable, Equatable {
             return next
         }
 
+        func listPin(scope: String?) -> H2TListPin? {
+            guard let scope, let row = routeSources?[scope] else { return nil }
+            return H2TListPin(row: row)
+        }
+
+        static func changingList(_ values: [String: Any], scope: String, token: String, enabled: Bool) -> [String: Any]? {
+            let previous = WiFiGateway(values)
+            guard !scope.isEmpty, previous.siteReception(scope: scope) == true,
+                  var entries = previous.routeSources, var row = entries[scope],
+                  var pin = H2TListPin(row: row), pin.token == token, pin.paused == enabled else { return nil }
+            pin.paused = !enabled
+            row["widgetList"] = pin.stored
+            entries[scope] = row
+            var next = values
+            next["routeSources"] = entries
+            return next
+        }
+
         func receivePolicy(scope: String?, includePaused: Bool = false) -> H2TReceivePolicy {
             let source = scope.flatMap { routeSources?[$0] }
             if acceptRoutes == true && acceptLAN == nil && routeSources == nil {
                 return H2TReceivePolicy(legacyAll: true)
             }
-            let ids = !includePaused && source?["paused"] != nil ? [] : (source?["peers"] ?? [])
+            var ids = !includePaused && source?["paused"] != nil ? [] : (source?["peers"] ?? [])
             var selections = [String: [String]]()
             var standby = [String: String]()
             for id in ids {
@@ -306,6 +353,18 @@ struct H2TVPNPreferences: Codable, Equatable {
                     selections[id] = keys
                     if let alternate = source?["standby." + id]?.first,
                        !alternate.isEmpty, !ids.contains(alternate) { standby[id] = alternate }
+                }
+            }
+            if !includePaused, let pin = listPin(scope: scope), pin.paused, let keys = selections[pin.source] {
+                let active = keys.filter { $0 != pin.key }
+                if active.isEmpty {
+                    // Keeping a source without a list filter would grant all
+                    // its routes. Withdraw it and its standby for this pause.
+                    ids.removeAll { $0 == pin.source }
+                    selections.removeValue(forKey: pin.source)
+                    standby.removeValue(forKey: pin.source)
+                } else {
+                    selections[pin.source] = active
                 }
             }
             return H2TReceivePolicy(lan: acceptLAN == true, sourceIDs: ids,
@@ -399,6 +458,8 @@ struct H2TVPNRuntime: Codable {
     let installedExternal: [String]?
     let routeScope: String?
     let externalRoutes: Bool?
+    let listToken: String?
+    let listEnabled: Bool?
     let exitStartedAt: Date?
     let profileName: String
     let profileReason: String
@@ -428,9 +489,11 @@ struct H2TVPNRuntime: Codable {
     init(from defaults: UserDefaults, server: String, registrationURL: String,
          localWiFiSubnet: String? = nil, localNetworks: [H2TLocalNetwork] = [], gatewaySettled: Bool? = nil,
          incoming: [String]? = nil, routeScope: String? = nil, externalRoutes: Bool? = nil,
-         traffic: (received: Int64, sent: Int64)? = nil) {
+         listPin: H2TListPin? = nil, traffic: (received: Int64, sent: Int64)? = nil) {
         self.routeScope = routeScope
         self.externalRoutes = externalRoutes
+        listToken = listPin?.token
+        listEnabled = listPin.map { !$0.paused }
         installedExternal = incoming.map { Array($0.prefix(H2TWiFiRoutes.maximumIncoming).filter(H2TWiFiRoutes.isPublicSite)) }
         self.gatewaySettled = gatewaySettled
         self.server = server

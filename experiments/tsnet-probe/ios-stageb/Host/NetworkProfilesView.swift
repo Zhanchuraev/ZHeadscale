@@ -11,6 +11,7 @@ struct H2TSelectedRoutes: Equatable {
     var acceptLAN: Bool
     var acceptExternal: Bool
     var externalPaused: Bool
+    var listPin: H2TListPin?
     var sourceIDs: Set<String>
     var selectedLists: [String: [String]]
     var standby: [String: String]
@@ -31,6 +32,7 @@ struct H2TSelectedRoutes: Equatable {
         sourceIDs = acceptExternal ? Set(policy.sourceIDs) : []
         selectedLists = acceptExternal ? policy.siteKeys : [:]
         standby = acceptExternal ? policy.standby : [:]
+        listPin = acceptExternal ? gateway.listPin(scope: scope) : nil
         readers = ownerID == policy.ownerID ? Set(policy.readers) : []
         sharePublic = values?["sharePublic"] as? Bool ?? false
         lists = catalog ?? H2TRouteCatalog.restore(nil, legacy: values?["publicRoutes"] as? String ?? "")
@@ -67,6 +69,9 @@ struct H2TSelectedRoutes: Equatable {
             throw H2TCatalogError("Проверьте, кому открыт доступ к спискам.")
         }
         var copy = self
+        if let pin = listPin, !acceptExternal || !sourceIDs.contains(pin.source) || selectedLists[pin.source]?.contains(pin.key) != true {
+            copy.listPin = nil
+        }
         copy.projection = try H2TRouteCatalog.projection(lists, enabled: sharePublic)
         return copy
     }
@@ -329,6 +334,7 @@ struct H2TSelectedRoutesView: View {
         Binding(get: { draft.sourceIDs.contains(id) }, set: { on in
             if on { draft.sourceIDs.insert(id) } else {
                 draft.sourceIDs.remove(id)
+                if draft.listPin?.source == id { draft.listPin = nil }
                 draft.standby.removeValue(forKey: id)
                 draft.selectedLists.removeValue(forKey: id)
                 requests.removeValue(forKey: id)
@@ -481,6 +487,7 @@ struct H2TSelectedRoutesView: View {
             var keys = Set(draft.selectedLists[id] ?? [])
             if on { keys.insert(key) } else { keys.remove(key) }
             draft.selectedLists[id] = keys.sorted()
+            if !on, draft.listPin?.source == id, draft.listPin?.key == key { draft.listPin = nil }
         })
     }
 
@@ -519,6 +526,7 @@ struct H2TSelectedRoutesView: View {
             Toggle("Все маршруты источника", isOn: Binding(get: { draft.selectedLists[id] == nil }, set: { all in
                 if all {
                     draft.selectedLists.removeValue(forKey: id)
+                    if draft.listPin?.source == id { draft.listPin = nil }
                     draft.standby.removeValue(forKey: id)
                 }
                 else { draft.selectedLists[id] = []; fetchLists(id) }
@@ -534,6 +542,7 @@ struct H2TSelectedRoutesView: View {
                         Text("Домены \(item.domains.count) · IPv4 \(item.routes.count)")
                     }
                 }
+                if picked?.contains(item.key) == true { pinControl(id, item.key, item.name) }
                 DisclosureGroup("Домены и сети · " + item.name) {
                     ForEach(item.domains + item.routes, id: \.self) { text in
                         Text(text).font(.caption.monospaced()).textSelection(.enabled)
@@ -544,6 +553,7 @@ struct H2TSelectedRoutesView: View {
                 standbyPicker(id)
                 ForEach((picked ?? []).filter { key in !rows.contains { $0.key == key } }, id: \.self) { key in
                     Toggle("Сохранённый список · " + String(key.prefix(6)), isOn: listSwitch(id, key))
+                    pinControl(id, key, "Сохранённый список")
                 }
             }
             syncInfo(id)
@@ -554,6 +564,16 @@ struct H2TSelectedRoutesView: View {
             LabeledContent("Списки и DNS", value: picked == nil ? "Все маршруты" : "Выбрано \(picked?.count ?? 0)")
         }
         .onAppear { if picked != nil && remoteLists[id] == nil && device.online { fetchLists(id) } }
+    }
+
+    @ViewBuilder private func pinControl(_ source: String, _ key: String, _ name: String) -> some View {
+        let pinned = draft.listPin?.source == source && draft.listPin?.key == key
+        Button {
+            draft.listPin = pinned ? nil : H2TListPin(source: source, key: key)
+        } label: {
+            Label((pinned ? "Убрать с виджета · " : "На виджет · ") + name, systemImage: pinned ? "pin.slash" : "pin")
+        }
+        .disabled(draft.listPin?.paused == true)
     }
 
     private var receive: some View {
@@ -567,6 +587,14 @@ struct H2TSelectedRoutesView: View {
                     .disabled(draft.scope == nil || draft.ownerID.isEmpty)
                 if draft.acceptExternal {
                     Toggle("Пауза внешних маршрутов", isOn: $draft.externalPaused)
+                    if let pin = draft.listPin {
+                        let name = remoteLists[pin.source]?.first { $0.key == pin.key }?.name ?? String(pin.key.prefix(6))
+                        Toggle("Пауза одного списка · " + name, isOn: Binding(
+                            get: { draft.listPin?.paused == true }, set: { draft.listPin?.paused = $0 }
+                        ))
+                        Text("На среднем виджете кнопка со значком списка управляет этим списком. При паузе трафик может идти напрямую. Чтобы сменить закрепление, сначала снимите паузу списка.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if draft.externalPaused {
                         Text("Выбор источников сохранён. До возобновления запросы к этим сайтам могут идти напрямую.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -588,7 +616,7 @@ struct H2TSelectedRoutesView: View {
                                 }
                                 Button("Обновить список") { vpn.refreshDevices() }
                             } footer: {
-                                Text("Для выбора по имени раскройте «Списки и DNS» и отключите «Все маршруты источника». Имена и поддомены проверяются через выбранный источник. Если он недоступен, может использоваться обычный путь.")
+                                Text("Для выбора по имени раскройте «Списки и DNS» и отключите «Все маршруты источника». Один из выбранных списков можно закрепить на виджете. Имена и поддомены проверяются через выбранный источник. Если он недоступен, может использоваться обычный путь.")
                             }
                         }.navigationTitle("Источники")
                     } label: {
