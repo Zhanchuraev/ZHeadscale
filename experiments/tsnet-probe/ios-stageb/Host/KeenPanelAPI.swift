@@ -195,6 +195,7 @@ enum ZKeen {
     }
     struct Folder: Decodable {
         let volumes: [Disk]?
+        let directory_stamp: String?
         let path: String
         let entries: [Entry]
         let free: UInt64?

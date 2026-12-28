@@ -3,13 +3,55 @@ import Foundation
 // The router downloads the public feed. Its URL never becomes a request
 // destination for the authenticated panel client.
 enum ZGeo {
+    struct Source: Equatable, Decodable {
+        let url: String
+        let format, group: String?
+        init(_ line: String) {
+            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            url = parts.last ?? ""
+            format = parts.count == 1 ? nil : parts.count == 3 ? parts[0].lowercased() : "invalid"
+            group = parts.count == 3 ? parts[1].uppercased() : nil
+        }
+        var body: [String: String] {
+            var fields = ["url": url]
+            fields["format"] = format
+            fields["group"] = group
+            return fields
+        }
+        var label: String { [format, group, url].compactMap { $0 }.joined(separator: " ") }
+        var valid: Bool {
+            if format != nil || group != nil {
+                guard let format, let group, ["geosite","geoip"].contains(format),
+                      (1...80).contains(group.utf8.count),
+                      group.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) || [33,45,46,95].contains($0) })
+                else { return false }
+            }
+            guard url.utf8.count <= 2048, !url.contains(where: { $0.isWhitespace || $0 == "\\" }),
+                  let u = URLComponents(string: url), u.scheme?.lowercased() == "https",
+                  u.host?.isEmpty == false, u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else { return false }
+            return true
+        }
+    }
+
     struct Spec: Equatable, Decodable {
         let kind: String
         let names: [String]
         let hours: Int
         let url, format, group: String?
 
-        init(name: String, address: String, mode: String, code: String, period: Int) {
+        let extra: [Source]?
+        let exclude: [String]?
+
+        init(name: String, address: String, mode: String, code: String, period: Int,
+             more: String = "", exclusions: String = "") {
+            func lines(_ raw: String) -> [String] {
+                raw.split(whereSeparator: { $0.isNewline }).map { String($0).trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+            }
+            let feeds = lines(more)
+            let omitted = lines(exclusions)
+            extra = feeds.isEmpty ? nil : feeds.map { Source($0) }
+            exclude = omitted.isEmpty ? nil : omitted
             kind = "url"
             names = [name.trimmingCharacters(in: .whitespacesAndNewlines)]
             url = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,6 +65,9 @@ enum ZGeo {
                   name.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control && $0.properties.generalCategory != .format }),
                   let format, ["geosite", "geoip"].contains(format), let group, (1...80).contains(group.utf8.count),
                   group.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) || [33,45,46,95].contains($0) }),
+                  (extra ?? []).count <= 3, (extra ?? []).allSatisfy({ $0.valid }),
+                  (exclude ?? []).count <= 128,
+                  (exclude ?? []).allSatisfy({ !$0.contains("#") && $0.utf8.count <= 255 }),
                   [0,1,6,24].contains(hours), let url, url.utf8.count <= 2048,
                   !url.contains(where: { $0.isWhitespace || $0 == "\\" }),
                   let u = URLComponents(string: url), u.scheme?.lowercased() == "https",
@@ -30,7 +75,14 @@ enum ZGeo {
             return true
         }
         var body: [String: Any] {
-            ["kind": kind, "names": names, "hours": hours, "url": url ?? "", "format": format ?? "", "group": group ?? ""]
+            var result: [String: Any] = ["kind": kind, "names": names, "hours": hours,
+                                         "url": url ?? "", "format": format ?? "", "group": group ?? ""]
+            if let extra { result["extra"] = extra.map(\.body) }
+            if let exclude { result["exclude"] = exclude }
+            return result
+        }
+        var sources: String {
+            ([url ?? ""] + (extra ?? []).map(\.label)).joined(separator: "\n")
         }
         var summary: String {
             let mode = format == "geoip" ? "GeoIP" : "GeoSite"
@@ -65,10 +117,28 @@ enum ZGeo {
         var ids: [String] {
             drafts.keys.filter { drafts[$0]?.spec.valid == true }.sorted()
         }
+        func confirmed(_ fields: [String: Any]) -> Bool {
+            guard let op = fields["op"] as? String else { return false }
+            if op == "save", let body = fields["spec"] as? [String: Any],
+               let bytes = try? JSONSerialization.data(withJSONObject: body),
+               let spec = try? JSONDecoder().decode(Spec.self, from: bytes) {
+                return matches(spec)?.spec == spec
+            }
+            guard let id = fields["id"] as? String else { return false }
+            if op == "delete" { return drafts[id] == nil }
+            guard let row = drafts[id] else { return false }
+            switch op {
+            case "pause": return !row.linked && row.spec.hours == 0
+            case "follow": return row.linked
+            case "unfollow": return !row.linked
+            default: return false
+            }
+        }
         func matches(_ spec: Spec) -> Draft? {
             drafts.values.first { draft in
                 draft.spec.url == spec.url && draft.spec.names == spec.names &&
-                draft.spec.group == spec.group && draft.spec.format == spec.format
+                draft.spec.group == spec.group && draft.spec.format == spec.format &&
+                draft.spec.extra == spec.extra && draft.spec.exclude == spec.exclude
             }
         }
     }
@@ -97,6 +167,8 @@ struct ZKeenGeoView: View {
     @State private var address = ""
     @State private var group = ""
     @State private var hours = 0
+    @State private var more = ""
+    @State private var exclusions = ""
     @State private var preview: ZGeo.Preview?
     @State private var checkedSpec: ZGeo.Spec?
     @State private var prompt: Decision?
@@ -107,7 +179,7 @@ struct ZKeenGeoView: View {
         let fields: [String: Any]
     }
     private var spec: ZGeo.Spec {
-        .init(name: name, address: address, mode: mode, code: group, period: hours)
+        .init(name: name, address: address, mode: mode, code: group, period: hours, more: more, exclusions: exclusions)
     }
 
     var body: some View {
@@ -146,6 +218,15 @@ struct ZKeenGeoView: View {
             TextField("https://example.org/list.dat", text: $address)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             TextField("Код группы · YOUTUBE или DE", text: $group).autocorrectionDisabled()
+            if ZKeen.supportsLocalTrial(origin.version) {
+                DisclosureGroup("Дополнительные источники и исключения") {
+                    Text("До трёх ссылок, по одной в строке. Перед ссылкой на .dat укажите формат и группу, например geosite VIDEO.").font(.footnote)
+                    TextField("Другие HTTPS-адреса", text: $more, axis: .vertical)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("До 128 исключений, по одному в строке", text: $exclusions, axis: .vertical)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+            }
             Picker("Обновлять черновик", selection: $hours) {
                 Text("Вручную").tag(0)
                 Text("Каждый час").tag(1)
@@ -164,6 +245,7 @@ struct ZKeenGeoView: View {
     private func reviewed(_ result: ZGeo.Preview, _ input: ZGeo.Spec, _ book: ZGeo.State) -> some View {
         Section("Предпросмотр") {
             Text(input.summary)
+            sourceDetails(input)
             contents(result.lists)
             Button("Сохранить черновик") {
                 prompt = Decision(title: "Сохранить на роутере " + origin.title + "?",
@@ -177,7 +259,7 @@ struct ZKeenGeoView: View {
         let input = row.spec
         return Section {
             Text(input.summary)
-            Text(verbatim: input.url ?? "").font(.footnote).foregroundStyle(.secondary)
+            sourceDetails(input)
             Text(Date(timeIntervalSince1970: Double(row.changed)), style: .relative).font(.caption)
             if row.failed == true { Text("Ошибка последнего обновления").foregroundStyle(.orange) }
             contents(row.lists)
@@ -190,6 +272,8 @@ struct ZKeenGeoView: View {
                     name = input.names[0]
                     address = input.url ?? ""
                     group = input.group ?? ""
+                    more = (input.extra ?? []).map(\.label).joined(separator: "\n")
+                    exclusions = (input.exclude ?? []).joined(separator: "\n")
                     hours = input.hours
                     preview = nil
                     manager.notice = "Параметры перенесены в начало страницы. Проверьте и сохраните черновик."
@@ -208,9 +292,18 @@ struct ZKeenGeoView: View {
         } header: { Text(input.names[0]).textCase(nil) }
     }
 
+    @ViewBuilder private func sourceDetails(_ input: ZGeo.Spec) -> some View {
+        Text(verbatim: input.sources).font(.footnote).foregroundStyle(.secondary)
+        if let excluded = input.exclude {
+            DisclosureGroup("Исключения · \(excluded.count)") {
+                Text(verbatim: excluded.joined(separator: "\n")).font(.footnote)
+            }
+        }
+    }
+
     private func action(_ title: String, _ op: String, _ id: String, _ revision: String, _ row: ZGeo.Draft, _ warning: String) -> some View {
         Button(title) {
-            let description = [origin.title, row.spec.names[0], row.spec.url ?? "", warning].joined(separator: "\n")
+            let description = [origin.title, row.spec.names[0], row.spec.sources, warning].joined(separator: "\n")
             prompt = Decision(title: title + "?", message: description, fields: ["op": op, "revision": revision, "id": id])
         }.disabled(manager.busy)
     }
@@ -248,7 +341,8 @@ struct ZKeenGeoView: View {
             let saved: ZGeo.Saved = try await manager.api.read("route-sync", fields)
             guard saved.saved else { throw ZKeenError.pending }
             try await load()
-            manager.notice = "Настройки сохранены. Данные перечитаны с роутера."
+            guard book?.confirmed(fields) == true else { throw ZKeenError.pending }
+            manager.notice = "Настройки сохранены и проверены на роутере."
         }
     }
 }

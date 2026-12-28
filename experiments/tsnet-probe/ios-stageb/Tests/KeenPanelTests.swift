@@ -81,6 +81,12 @@ enum KeenPanelTests {
             precondition(!feed(bad).valid)
         }
         precondition(!feed(url,"bad group").valid && !feed(url,"ok",3).valid)
+        let merged = ZGeo.Spec(name: "Example", address: url, mode: "geosite", code: "youtube", period: 6,
+                              more: "geoip DE https://example.test/geoip.dat\nhttps://example.test/a.txt", exclusions: "example.com")
+        let restored: ZGeo.Spec = try decode(merged.body)
+        precondition(restored == merged && restored.valid && restored.extra?.count == 2 && restored.exclude == ["example.com"])
+        precondition(!ZGeo.Source("unknown DE https://example.test/data").valid)
+        precondition(!ZGeo.Source("https://example.test/?private").valid)
         let lists: [[String: Any]] = [["name": "Example", "entries": ["example.test"]]]
         let preview: ZGeo.Preview = try decode(["receipt": key, "lists": lists])
         precondition((try? preview.checked(one)) != nil)
@@ -91,6 +97,11 @@ enum KeenPanelTests {
         precondition((try? state.checked(for: "other")) == nil)
         let checked = try state.checked(for: "net")
         precondition(checked.ids == [key] && checked.matches(feed(url, "youtube", 24)) != nil)
+        precondition(checked.confirmed(["op": "save", "spec": one.body]))
+        precondition(!checked.confirmed(["op": "save", "spec": merged.body]))
+        precondition(!checked.confirmed(["op": "pause", "id": key]))
+        precondition(!checked.confirmed(["op": "follow", "id": key]))
+        precondition(!checked.confirmed(["op": "delete", "id": key]))
         let draft = checked.drafts[key]!
         precondition(draft.canFollow(on: "7.0.0") && !draft.canFollow(on: "6.0.0"))
         var failed = data

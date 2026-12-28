@@ -172,6 +172,7 @@ struct ZKeenFolderSync: View {
     private func remote() async throws -> ([ZKeen.Entry], UInt64?) {
         var entries: [ZKeen.Entry] = []
         var offset = 0
+        var directoryStamp: String?
         while offset < ZFolderSync.maxItems {
             let input: [String: Any] = ["action": "list", "volume": disk.id, "path": path, "offset": offset]
             let reply: ZKeen.Folder = try await manager.api.read("usb-manager", input)
@@ -179,6 +180,8 @@ struct ZKeenFolderSync: View {
             guard !page.setup, page.path == path, page.volumes?.first(where: { $0.id == disk.id })?.base == disk.base else {
                 throw ZKeenError.changed
             }
+            if offset == 0 { directoryStamp = page.directory_stamp }
+            guard page.directory_stamp == directoryStamp else { throw ZKeenError.changed }
             entries.append(contentsOf: page.entries)
             if !page.truncated {
                 guard Set(entries.map(\.stamp)).count == entries.count else { throw ZKeenError.changed }
