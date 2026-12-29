@@ -2,6 +2,7 @@
 import BackgroundTasks
 import Combine
 import Photos
+import SwiftUI
 import PhotosUI
 import CoreTransferable
 import UniformTypeIdentifiers
