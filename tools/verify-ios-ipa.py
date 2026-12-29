@@ -120,7 +120,7 @@ def verify_bundle(ipa, folder, executable, suffix, principal, required):
     info = plistlib.loads(ipa.read(str(info_path)))
     if (info["CFBundleIdentifier"] != APP_ID + suffix or info["CFBundleExecutable"] != executable or
             "H2TAppGroup" in info or info["MinimumOSVersion"] != "27.2.1" or
-            info["CFBundleShortVersionString"] != "0.29.0" or info["CFBundleVersion"] != "43" or
+            info["CFBundleShortVersionString"] != "0.30.0" or info["CFBundleVersion"] != "44" or
             info["CFBundleDevelopmentRegion"] != "ru"):
         raise ValueError(f"Bundle metadata does not match {folder}")
     if suffix == ".ZHeadscaleWidgets":
@@ -136,9 +136,9 @@ def verify_bundle(ipa, folder, executable, suffix, principal, required):
     elif info.get("CFBundleDisplayName") != "ZHeadscale" or info.get("CFBundleLocalizations") != ["ru"]:
         raise ValueError("Unexpected app name or language")
     if not suffix:
-        if (info.get("BGTaskSchedulerPermittedIdentifiers") != ["tech.zhanchuraev.zheadscale.router-refresh"]
-                or info.get("UIBackgroundModes") != ["fetch"]):
-            raise ValueError("Router widget refresh configuration missing")
+        if (info.get("BGTaskSchedulerPermittedIdentifiers") != ["tech.zhanchuraev.zheadscale.router-refresh", "tech.zhanchuraev.zheadscale.photos"]
+                or info.get("UIBackgroundModes") != ["fetch", "processing"] or not info.get("NSPhotoLibraryUsageDescription")):
+            raise ValueError("Missing background or photo privacy configuration")
         if (info.get("NSSupportsLiveActivities") is not True or
                 info.get("CFBundleURLTypes", [{}])[0].get("CFBundleURLSchemes") != ["zheadscale"]):
             raise ValueError("Live Activities or widget links are missing")

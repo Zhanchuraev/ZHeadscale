@@ -48,7 +48,7 @@ def verify(path):
             sub = base + folder
             info = plistlib.loads(ipa.read(sub + "Info.plist"))
             require(info["CFBundleIdentifier"] == app_id + suffix, sub)
-            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.29.0", "43"), sub)
+            require((info["CFBundleShortVersionString"], info["CFBundleVersion"]) == ("0.30.0", "44"), sub)
             require(info.get("UIDeviceFamily") == [1, 2], "iPhone/iPad family mismatch")
             require(info["MinimumOSVersion"] == "27.2.1", "Unexpected minimum OS")
             require("ZHeadscalePersonalServer" not in info, "Personal server preset")
@@ -58,8 +58,8 @@ def verify(path):
                 require("UILaunchScreen" in info and len(info.get("UISupportedInterfaceOrientations~ipad", [])) == 4,
                         "iPad launch screen or rotation missing")
                 require(info["CFBundleDisplayName"] == "ZHeadscale", sub)
-                require(info.get("BGTaskSchedulerPermittedIdentifiers") == ["tech.zhanchuraev.zheadscale.router-refresh"]
-                        and info.get("UIBackgroundModes") == ["fetch"], "Router widget refresh configuration missing")
+                require(info.get("BGTaskSchedulerPermittedIdentifiers") == ["tech.zhanchuraev.zheadscale.router-refresh", "tech.zhanchuraev.zheadscale.photos"]
+                        and info.get("UIBackgroundModes") == ["fetch", "processing"] and bool(info.get("NSPhotoLibraryUsageDescription")), "Missing background or photo privacy configuration")
                 require(info["NSSupportsLiveActivities"] and sub + "Assets.car" in members, sub)
             name = info["CFBundleExecutable"]
             require(PurePosixPath(name).name == name, sub)

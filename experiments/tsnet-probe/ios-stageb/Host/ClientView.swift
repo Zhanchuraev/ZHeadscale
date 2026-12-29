@@ -475,6 +475,9 @@ struct ZNetworkView: View {
             NavigationLink { ZRouterDirectory(vpn: vpn) } label: {
                 ZShortcutLabel("TailscaleKeen", "wifi.router", value: "Панели и USB")
             }
+            NavigationLink { ZCloudPhotosView() } label: {
+                ZShortcutLabel(zPhotoText("Фото в облаке", "Cloud photos"), "icloud.and.arrow.up", value: "WebDAV")
+            }
             NavigationLink { ZTaildropView(vpn: vpn, inboxOnly: true) } label: {
                 ZShortcutLabel("Входящие файлы", "folder.fill")
             }

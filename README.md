@@ -4,7 +4,9 @@
 
 [Скачать релиз](https://github.com/Zhanchuraev/ZHeadscale/releases) · [Подпись и настройка](docs/iphone-signing.ru.md) · [Панель для роутера](https://github.com/Zhanchuraev/TailscaleKeen)
 
-**Версия 0.29.0, сборка 43** · iOS и iPadOS от 27.2.1 · движок Tailscale 1.106.6.
+**Версия 0.30.0, сборка 44** · iOS и iPadOS от 27.2.1 · движок Tailscale 1.106.6.
+
+[Фото в облаке](releases/v0.30.0.md) · Выберите снимки для ручной отправки или включите автозагрузку новых фото на WebDAV через HTTPS. Передача выключена по умолчанию. Для фоновых заданий требуется разрешение iOS.
 
 ## Установка
 

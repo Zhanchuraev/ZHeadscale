@@ -5,11 +5,15 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>tech.zhanchuraev.zheadscale.router-refresh</string>
+		<string>tech.zhanchuraev.zheadscale.photos</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<string>processing</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>По вашему выбору ZHeadscale копирует новые фотографии на ваш сервер WebDAV. New photos are copied to your WebDAV server only when you enable automatic uploads.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ru</string>
 	<key>CFBundleExecutable</key>
@@ -23,9 +27,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.29.0</string>
+	<string>0.30.0</string>
 	<key>CFBundleVersion</key>
-	<string>43</string>
+	<string>44</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSExceptionDomains</key>

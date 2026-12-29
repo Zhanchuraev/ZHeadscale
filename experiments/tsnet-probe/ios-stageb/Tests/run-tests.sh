@@ -17,6 +17,8 @@ xcrun swiftc "${swift_flags[@]}" -application-extension -D ZHS_WIDGET -module-na
     "$ROOT"/ios-stageb/Shared/*.swift "$ROOT"/ios-stageb/Widgets/*.swift
 xcrun swiftc "$ROOT/ios-stageb/Shared/ZHSWidgetState.swift" "$ROOT/ios-stageb/Shared/ZHSControls.swift" "$TESTS/WidgetStateTests.swift" -o "$TMP/widget-tests"
 "$TMP/widget-tests"
+xcrun swiftc "$HOST/CloudDAV.swift" "$TESTS/CloudDAVTests.swift" -o "$TMP/cloud-tests"
+"$TMP/cloud-tests"
 xcrun swiftc "$HOST/DeviceDirectory.swift" "$TESTS/DeviceDirectoryTests.swift" -o "$TMP/directory-tests"
 "$TMP/directory-tests"
 xcrun swiftc "$HOST/DeviceDirectory.swift" "$HOST/KeenPanelAPI.swift" "$HOST/KeenGeoView.swift" \

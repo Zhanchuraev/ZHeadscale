@@ -2503,7 +2503,10 @@ struct ZHeadscaleApp: App {
     @AppStorage("headscaleNodeName") private var nodeName = "iphone"
     @AppStorage("lastCustomHeadscaleURL") private var lastCustom = ""
 
-    init() { ZRouterRefresh.shared.register() }
+    init() {
+        ZRouterRefresh.shared.register()
+        ZCloudPhotos.shared.register()
+    }
 
     private var currentServer: String { vpn.configuredServerAddress ?? controlURL }
 
@@ -2565,6 +2568,7 @@ struct ZHeadscaleApp: App {
             }
             .tint(H2TStyle.accent)
             .onAppear {
+                ZCloudPhotos.shared.foreground()
                 admin.setActiveServer(currentServer)
                 vpn.refreshExtensionStatus()
                 vpn.refreshDevices()
@@ -2574,6 +2578,7 @@ struct ZHeadscaleApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { vpn.suspendMeasurements() }
                 if phase == .active {
+                    ZCloudPhotos.shared.foreground()
                     ZHSActivityController.shared.becameActive()
                     admin.refresh(force: true)
                     if vpn.tunnelReady { vpn.refreshPublicIP(force: true) }
